@@ -784,6 +784,22 @@ func TestPagesRender(t *testing.T) {
 	}
 }
 
+func TestInboxAutoRefreshesForNewRequests(t *testing.T) {
+	ts := newTestServer(t)
+	// Nothing is running yet; a request is merely waiting for a decision.
+	ts.create(t, "ses-inbox-refresh", nil)
+
+	for _, path := range []string{"/", "/?f=needs_you", "/m"} {
+		status, html, _ := ts.get(t, path)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d", path, status)
+		}
+		if !strings.Contains(html, `http-equiv="refresh" content="5"`) {
+			t.Fatalf("GET %s does not auto-refresh:\n%s", path, html)
+		}
+	}
+}
+
 func TestReplyFormsCarryCSRF(t *testing.T) {
 	ts := newTestServer(t)
 	created := ts.create(t, "ses-reply", nil)

@@ -54,6 +54,11 @@ var (
 
 var templates = template.Must(template.New("gatehouse").Funcs(templateFuncs()).ParseFS(templateFiles, "templates/*.html"))
 
+// inboxRefreshSeconds is how often the inbox reloads so newly filed requests
+// appear without a manual reload. The pages are server-rendered without
+// JavaScript, so a meta refresh is the whole mechanism.
+const inboxRefreshSeconds = 5
+
 type filterView struct {
 	ID    string
 	Label string
@@ -597,6 +602,9 @@ func (s *Server) renderInbox(w http.ResponseWriter, r *http.Request, filter, fla
 	data := s.basePage(r, "Inbox", "inbox", cspHTML)
 	data.Flash = flash
 	data.Filter = filter
+	// The inbox must pick up requests filed after the page loaded. Without a
+	// refresh the only way to see a new request is a manual reload.
+	data.Refresh = inboxRefreshSeconds
 	data.Filters = filterViews(data.Counts, data.Total, filter, false)
 	for _, r := range views {
 		if matchesFilter(r, filter) {
@@ -646,6 +654,7 @@ func (s *Server) renderMobileInboxStatus(w http.ResponseWriter, r *http.Request,
 	data.Flash = flash
 	data.Framed = framed
 	data.Filter = filter
+	data.Refresh = inboxRefreshSeconds
 	data.Filters = filterViews(data.Counts, data.Total, filter, true)
 	for _, r := range views {
 		if matchesFilter(r, filter) {
