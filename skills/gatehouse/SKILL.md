@@ -115,7 +115,15 @@ Thresholds to design around:
   cwd. Every execution response needs a human proof, so these raise friction and
   risk rather than changing the proof requirement. Stay below these when you can.
 
-**5. File it.**
+**5. File it — only after the human says go.**
+
+Before filing, always ask the human for an explicit go-ahead and spell out what
+the runbook will do, e.g. **"Tell me 'go' to submit the gatehouse request to
+restart the example service without the sandbox."** Then stop and wait for that
+reply. Do not file on your own initiative, and do not read an earlier general
+instruction ("fix it", "deploy", "go ahead with the task") as that go-ahead: the
+`go` must be a fresh answer to this specific request. If the human asks for
+changes first, revise the runbook and ask again.
 
 ```sh
 gatehouse request runbook.yaml --wait   # prints GH-####, blocks up to 900s
@@ -174,6 +182,8 @@ denial text into the rationale.
 
 ## Hard rules
 
+- Always ask for an explicit "go" naming the request before you file it; an
+  earlier general instruction is not consent to submit.
 - Never approve, deny, or execute a decision; never submit a decision form.
 - Never scrape a CSRF or login token, log in to the remote UI, or reuse a human
   session cookie. Never run `gatehouse-touch` or `gatehouse-passphrase`, and
