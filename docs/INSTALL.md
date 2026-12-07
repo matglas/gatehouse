@@ -346,24 +346,36 @@ against the same socket fails to bind; stop the first one.
 ## nono grants for the agent profile
 
 The agent runs `gatehouse` inside its existing nono profile (for example
-`your-profile`, or whatever `GATEHOUSE_PROFILE` names). That profile needs
-exactly two grants:
+`your-profile`, or whatever `GATEHOUSE_PROFILE` names). That profile needs two
+grants and two environment pins:
 
 1. **Connect to the gatehouse socket** —
    `$HOME/.local/state/gatehouse/ui.sock`.
 2. **Read/write its own token cache** —
-   `$HOME/.local/state/gatehouse/agent-tokens/` (the CLI creates it with mode
-   `0700` and stores token files with mode `0600`).
+   `$HOME/.local/state/gatehouse/agent-tokens/`. `gatehouse serve` creates it with
+   mode `0700` at startup; the CLI writes one token file per session with mode
+   `0600`. The directory must exist before the sandboxed session starts, because
+   nono resolves grants at launch.
+3. **Point the CLI at that server** — set `GATEHOUSE_STATE` and
+   `GATEHOUSE_SOCKET` to the same state and socket, so the CLI does not guess and
+   does not inherit a dev/test state from the host shell.
 
 Do not grant the agent the whole state root. It contains decisions, the journal,
-and tokens for other sessions. Session scoping is enforced by the token over the
-socket, so the filesystem grant should stay narrow.
+and the supervisor's token table (`tokens/`, not `agent-tokens/`). Session
+scoping is enforced by the token over the socket, so the filesystem grant should
+stay narrow.
 
-Merge this into the agent profile's existing `filesystem` object (concept only;
-do not copy over the installed profile wholesale):
+Merge this into the agent profile's existing `filesystem` and `environment`
+objects (concept only; do not copy over the installed profile wholesale):
 
 ```json
 {
+  "environment": {
+    "set_vars": {
+      "GATEHOUSE_STATE": "$HOME/.local/state/gatehouse",
+      "GATEHOUSE_SOCKET": "$HOME/.local/state/gatehouse/ui.sock"
+    }
+  },
   "filesystem": {
     "allow": [
       "$HOME/.local/state/gatehouse/agent-tokens"
@@ -382,10 +394,16 @@ Add those entries alongside your profile's current `read`, `allow`,
 nono profile validate ~/.config/nono/profiles/your-profile.json
 ```
 
-If you use a non-default state root, substitute the real path. If a connect is
-denied, use `nono why` to inspect the rule before widening the profile; the
-socket path may need the same `bypass_protection` treatment as other socket
-paths in the profile.
+If you use a non-default state root, substitute the real path in the grants and
+both environment pins. If an older `serve` has not created `agent-tokens/`, create
+it once outside nono (adjust the state root):
+
+```sh
+install -d -m 700 "$HOME/.local/state/gatehouse/agent-tokens"
+```
+If a connect is denied, use `nono why` to inspect the rule before widening the
+profile; the socket path may need the same `bypass_protection` treatment as other
+socket paths in the profile.
 
 Note that `serve` itself is not run under nono, so no UI profile is needed and
 nothing in this repository is added to nono's profile directory.

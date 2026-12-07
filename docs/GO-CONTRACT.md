@@ -35,7 +35,7 @@ Drafts, Tokens, Denials, AgentTokens, Journal, Passkey, TouchKey,
 Passphrase, SetupCode, Counter, Socket`. `Passphrase` is `<root>/passphrase.json`
 (the same value as `passphrase.Path(root)`).
 `Drafts` is `<root>/profile-drafts`; `AgentTokens` is `<root>/agent-tokens`
-(created by the CLI on demand, not by `Mkdirs`).
+(created by `Mkdirs` with mode `0700`; the CLI writes token files inside it).
 
 ## Model types
 

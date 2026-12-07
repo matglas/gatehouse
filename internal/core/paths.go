@@ -118,6 +118,7 @@ func Mkdirs(p Paths) error {
 		p.Outputs,
 		p.Drafts,
 		p.Tokens,
+		p.AgentTokens,
 		p.Denials,
 	} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
