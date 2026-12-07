@@ -249,7 +249,14 @@ main > .card + .card { margin-top: 14px; }
   animation: pulse 1.4s ease-in-out infinite;
 }
 .s-running .step-num { color: var(--blue); }
-.s-running { background: linear-gradient(90deg, rgba(95, 168, 239, 0.06), transparent 55%); border-radius: 6px; }
+.step.s-running {
+  background: linear-gradient(90deg, rgba(95, 168, 239, 0.06), transparent 55%);
+  border-radius: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-left: -12px;
+  margin-right: -12px;
+}
 .s-failed .step-state { color: var(--red); }
 .s-skipped .step-title { color: var(--dim); text-decoration: line-through; }
 .s-skipped .step-state { color: var(--dim); }
