@@ -1,0 +1,17 @@
+gatehouse: 1
+summary: Smoke test — checkpoint
+rationale: Verify the checkpoint pause and the resume decision. Both commands are inert.
+mode: sandboxed
+ttl: 15m
+steps:
+  - name: First step pauses after it runs
+    run: ["/bin/echo", "step-one"]
+    timeout: 10s
+    checkpoint: true   # pause after this step, before step two
+    expect:
+      exit: 0
+  - name: Second step runs only after resume
+    run: ["/bin/echo", "step-two"]
+    timeout: 10s
+    expect:
+      exit: 0

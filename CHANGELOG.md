@@ -1,0 +1,93 @@
+# Changelog
+
+All notable changes to gatehouse are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Hash-chained journal (`v`, `prev`, `hash`) with a Merkle checkpoint every
+  1000 entries, a `journal.head.json` anchor written after every append, and the
+  approval-time head copied into each execution decision record.
+- `gatehouse journal verify [--deep] [--json]`: checks chain continuity,
+  checkpoint roots, fold coverage, the head anchor, and with `--deep` folded-run
+  inclusion proofs and decision anchors. `/audit` shows a shallow result.
+- `gatehouse journal fold`, plus automatic folding from serve. A checkpointed
+  run is dropped only after a 48h floor, keeping its checkpoint and its
+  decision/execution inclusion proofs (`journal.proofs.jsonl`). A fold record
+  lasts until a later fold covers it; the checkpoint spine still explains the
+  older gap.
+- Journal entries written before the chain are bound by a `journal.genesis`
+  record and reported as an explicitly unverified prefix.
+
+### Changed
+
+- `gatehouse admin drop` no longer rewrites `journal.jsonl` and no longer writes
+  `journal.redactions.jsonl`. It removes requests, statuses, decisions, outputs,
+  leases, and profile drafts; journal entries stay until retention folds them.
+- The audit docs now describe the local tamper-evidence limits: a consistent
+  rewrite of the whole state directory is not detected without an off-box anchor.
+
+### Security
+
+- The journal now detects edits, reordering, mid-file deletion, and tail
+  truncation locally. It is not signed and has no external witness, and it is
+  not a compliance or non-repudiation artifact.
+
+## [0.1.0] - 2026-12-06
+
+Initial public release.
+
+### Changed
+
+- Rewrote the implementation in Go as a single supervisor process.
+  `gatehouse serve` now runs the store, the loopback HTTP review UI, the Unix
+  socket RPC endpoint, and the executor in one supervised binary, with restart
+  and backoff per component and graceful shutdown on `SIGINT`/`SIGTERM`.
+- Consolidated the agent CLI (`request`, `status`, `wait`, `reply`, `cancel`,
+  `whoami`, `wrap`, `seed`, `version`, `admin`) into the same binary, talking
+  to `serve` only over the socket.
+- Replaced the previous TypeScript implementation and its build tooling with
+  vendored Go dependencies (`gopkg.in/yaml.v3`,
+  `github.com/go-webauthn/webauthn`) and an offline `make build`.
+
+### Added
+
+- Local Touch ID proof for dangerous approvals: a login-Keychain P-256 key
+  with a trusted-application ACL, gated by an explicit LocalAuthentication
+  prompt, verified by the server against a pinned public key. No Secure
+  Enclave, no iCloud/Keychain syncing, no Developer certificate.
+- Local passphrase proof for dangerous approvals: a PBKDF2 verifier (600,000
+  iterations) typed only into the helper with echo disabled, rate-limited, and
+  never accepted through argv, environment, pipes, HTML, or logs.
+- One shared, single-use, five-minute confirmation ceremony for dangerous
+  verbs, bound to the request id, verb, note, from-step, runbook sha256, and
+  invocation sha256.
+- Dev mode (`gatehouse serve --dev` or `GATEHOUSE_DEV=1`) for approval-flow
+  testing with temporary state and a loopback port. It refuses a non-loopback
+  `HOST`, shows a prominent warning banner, and accepts the local-confirm
+  checkbox instead of a real proof.
+- `gatehouse admin drop` for removing incident requests, statuses, decisions,
+  outputs, matching leases, and profile drafts, with a plan-only default,
+  journal redaction records, and warnings for a live serve or lease.
+- Optional WebAuthn passkey fallback for dangerous approvals, with one-time
+  human enrollment codes, localhost-origin enforcement, CSRF, and rate limits.
+- `make helpers` to build the macOS Touch ID helper (Swift, ad-hoc codesign)
+  and the portable Go passphrase helper.
+
+### Security
+
+- Decisions are nonce-bound, single-use, expiring, and claimed with an
+  exclusive lease. The executor re-checks the runbook bytes, rendered
+  invocation hash, and declared preconditions before every step, and fails
+  closed on drift.
+- Dangerous approvals require loopback and a verified local proof (Touch ID or
+  passphrase) or the optional WebAuthn assertion; safe sandboxed
+  `approve-scoped` work remains click/CSRF approval and can still be approved
+  from the mesh.
+- The HTTP UI has no execution path; agent text is escaped under a closed CSP,
+  and decision/reply forms carry a per-server CSRF token.
+
+[0.1.0]: https://github.com/matglas/gatehouse/releases/tag/v0.1.0

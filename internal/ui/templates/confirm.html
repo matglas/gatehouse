@@ -1,0 +1,37 @@
+{{define "confirm.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><a href="/r/{{.Request.ID}}" class="mono">{{.Request.ID}}</a><span>/</span><span>confirm</span></div>
+
+<section class="page-head detail-head">
+  <div>
+    <h1>Confirm execution approval</h1>
+    <p class="sub"><span class="mono">{{.Request.ID}}</span> · {{.Request.Summary}}</p>
+  </div>
+  <div class="head-badges">{{template "badge" .Request.State}}{{template "chips" .Request}}</div>
+</section>
+
+<div class="card decision">
+  <h3>Touch ID / passkey</h3>
+  <p class="lead">This approval will run the frozen runbook. It is bound to the exact request, verb, and bytes below.</p>
+  <dl class="kvlist">
+    <div class="kv"><dt>verb</dt><dd class="mono">{{.Verb}}</dd></div>
+    <div class="kv"><dt>mode</dt><dd class="mono">{{.Request.Mode}}</dd></div>
+    <div class="kv"><dt>from step</dt><dd class="mono">{{.FromStep}}</dd></div>
+    <div class="kv"><dt>runbook sha256</dt><dd class="mono trunc">{{.RunbookSha}}</dd></div>
+    <div class="kv"><dt>invocation sha256</dt><dd class="mono trunc">{{.InvocationSha}}</dd></div>
+    {{if .Note}}<div class="kv"><dt>note</dt><dd>{{.Note}}</dd></div>{{end}}
+  </dl>
+
+  <div id="gatehouse-confirm"
+       data-csrf="{{.CSRF}}"
+       data-ceremony="{{.Ceremony}}"
+       data-begin="{{.BeginURL}}"
+       data-finish="{{.FinishURL}}"
+       data-redirect="/r/{{.Request.ID}}">
+    <p id="gatehouse-status" role="status">Waiting for Touch ID / passkey…</p>
+    <button id="gatehouse-retry" class="btn primary" type="button">Try again</button>
+  </div>
+  <noscript><p class="fine warn">This confirmation needs JavaScript and a platform authenticator. Open it on <span class="mono">{{.LocalhostURL}}/r/{{.Request.ID}}</span>.</p></noscript>
+  <p class="fine">Cancel and return to <a href="/r/{{.Request.ID}}">the request</a>. Proof expires in five minutes and works once.</p>
+</div>
+<script src="/confirm.js" defer></script>
+{{template "foot" .}}{{end}}

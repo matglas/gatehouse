@@ -1,0 +1,53 @@
+{{define "inbox.html"}}{{template "head" .}}{{template "topbar" .}}
+<section class="page-head">
+  <div>
+    <h1>Inbox</h1>
+    <p class="sub">{{.Waiting}} waiting on you · {{.Counts.Running}} executing · {{if .Total}}oldest {{ago .Oldest}}{{else}}empty{{end}}</p>
+  </div>
+  <div class="head-note">deny by default · approvals are single-use and expire in 15m</div>
+</section>
+
+<div class="filters">
+  {{range .Filters}}<a class="filter {{if .On}}on{{end}}" href="/?f={{.ID}}">{{.Label}}<span>{{.Count}}</span></a>{{end}}
+</div>
+
+<div class="rows">
+  {{if .Empty}}{{template "inbox_empty" .}}{{end}}
+  {{range .Requests}}{{template "row" .}}{{end}}
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "inbox_empty"}}{{if eq .Total 0}}
+<div class="empty">
+  <p class="empty-title">No requests yet</p>
+  <p>This inbox fills when an agent files a frozen runbook through <code>gatehouse request</code>. Nothing executes until you approve it here.</p>
+  <div class="empty-actions">
+    <div class="empty-step">
+      <code>gatehouse seed</code>
+      <span>load three demo requests — sandboxed, host mode, and a needs-info thread</span>
+    </div>
+    <div class="empty-step">
+      <code>gatehouse request runbook.yaml</code>
+      <span>file one from an agent session and it appears here for review</span>
+    </div>
+  </div>
+</div>{{else}}
+<div class="empty">Nothing in this filter. <a href="/">Show every request</a>.</div>{{end}}{{end}}
+
+{{define "row"}}<a class="row st-{{.State}}" href="/r/{{.ID}}">
+  <div class="row-mark"><span></span></div>
+  <div class="row-main">
+    <div class="row-title">{{.Summary}}</div>
+    <div class="row-meta">
+      <span class="mono">{{.ID}}</span>
+      <span>{{.Agent}} <span class="dim">@</span> <span class="mono">{{.Pane}}</span></span>
+      <span class="dim trunc">{{.Cwd}}</span>
+      <span class="dim">{{ago .Created}}</span>
+    </div>
+    <div class="row-flags">{{template "chips" .}}<span class="chip c-ghost">{{len .Steps}} step{{if gt (len .Steps) 1}}s{{end}}</span></div>
+  </div>
+  <div class="row-side">
+    {{template "badge" .State}}
+    <span class="row-trigger">{{if eq .Trigger.Kind "denial"}}nono denial{{else}}explicit{{end}}</span>
+  </div>
+</a>{{end}}

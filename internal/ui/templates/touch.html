@@ -1,0 +1,39 @@
+{{define "touch.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><a href="/r/{{.Request.ID}}" class="mono">{{.Request.ID}}</a><span>/</span><span>confirm</span></div>
+
+<section class="page-head detail-head">
+  <div>
+    <h1>Confirm locally</h1>
+    <p class="sub"><span class="mono">{{.Request.ID}}</span> · {{.Request.Summary}}</p>
+  </div>
+  <div class="head-badges">{{template "badge" .Request.State}}{{template "chips" .Request}}</div>
+</section>
+
+<div class="card decision">
+  <h3>Run a local helper</h3>
+  <p class="lead">This approval executes the frozen runbook. No execution approval is click-only. It is bound to the exact request, verb, and frozen runbook below. Run one of these commands in Terminal on this Mac. Whichever helper you run shows the same context and asks for its local proof before it posts anything. Both commands use the same single-use token, so the first one to complete consumes it.</p>
+  <dl class="kvlist">
+    <div class="kv"><dt>verb</dt><dd class="mono">{{.Verb}}</dd></div>
+    <div class="kv"><dt>mode</dt><dd class="mono">{{.Request.Mode}}</dd></div>
+    <div class="kv"><dt>from step</dt><dd class="mono">{{.FromStep}}</dd></div>
+    <div class="kv"><dt>runbook sha256</dt><dd class="mono trunc">{{.RunbookSha}}</dd></div>
+    <div class="kv"><dt>invocation sha256</dt><dd class="mono trunc">{{.InvocationSha}}</dd></div>
+    {{if .Note}}<div class="kv"><dt>note</dt><dd>{{.Note}}</dd></div>{{end}}
+    <div class="kv"><dt>expires</dt><dd>five minutes · single use</dd></div>
+  </dl>
+
+  {{if .HasTouch}}
+  <h3>Option 1 — Touch ID</h3>
+  <p class="fine">Prompts for Touch ID and signs the context with the non-synchronized key in your login Keychain. Nothing is sent to iCloud.</p>
+  <pre class="command"><code>{{.TouchCommand}}</code></pre>
+  {{end}}
+
+  {{if .HasPassphrase}}
+  <h3>Option {{if .HasTouch}}2{{else}}1{{end}} — Passphrase</h3>
+  <p class="fine">Prompts for your local passphrase with echo disabled and verifies it against the PBKDF2 record in the state root. The passphrase is typed only into the helper; it is never rendered here, put in a URL, or written to a log.</p>
+  <pre class="command"><code>{{.PassphraseCommand}}</code></pre>
+  {{end}}
+
+  <p class="fine">This page refreshes every two seconds. It moves to <a href="/r/{{.Request.ID}}">the request</a> once a helper posts a verified proof. Nothing runs until then.</p>
+</div>
+{{template "foot" .}}{{end}}

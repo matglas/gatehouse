@@ -1,0 +1,12 @@
+gatehouse: 1
+summary: Smoke test — sandboxed echo
+rationale: Verify request → approval → executor → status end to end. The command is inert.
+mode: sandboxed
+ttl: 15m
+steps:
+  - name: Echo a marker
+    run: ["/bin/echo", "gatehouse-ok"]
+    timeout: 10s
+    expect:
+      exit: 0
+      stdout_contains: gatehouse-ok

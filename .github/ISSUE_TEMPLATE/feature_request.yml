@@ -1,0 +1,39 @@
+name: Feature request
+description: Propose a change in behavior or workflow
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        gatehouse treats the approval boundary as product behavior. Describe the
+        threat-model or workflow impact, not just the interface. Do not include
+        secrets or real state.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can you not do today, and why does it matter?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should change? Include alternatives you considered.
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security impact
+      description: Does this touch approvals, local proofs, the socket, HTTP, or dev mode?
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: I removed secrets and real state from this request.
+          required: true

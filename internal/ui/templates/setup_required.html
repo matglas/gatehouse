@@ -1,0 +1,25 @@
+{{define "setup_required.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><a href="/r/{{.Request.ID}}" class="mono">{{.Request.ID}}</a><span>/</span><span>local proof</span></div>
+
+<div class="card decision">
+  <h2>Set up a local proof first</h2>
+  <p class="lead">Execution approval of <span class="mono">{{.Request.ID}}</span> requires a verified local human-presence proof. No local Touch ID key or passphrase is enrolled for this state root.</p>
+  <p>Run one of these on the Mac that serves gatehouse, in Terminal outside nono:</p>
+
+  <h3>Touch ID</h3>
+  <pre class="command"><code>{{.TouchEnrollCommand}}</code></pre>
+  <p class="fine">Enrollment stores a non-synchronized P-256 key in the login Keychain and pins its public half at <span class="mono">{{.TouchKeyPath}}</span>. The key never leaves this Mac and does not use iCloud.</p>
+
+  <h3>Passphrase</h3>
+  <p>Set it from a browser on the Mac that serves gatehouse, on the loopback-only setup page:</p>
+  <p><a class="btn primary" href="/setup">Set the shared passphrase</a></p>
+  <p>Or run the helper in Terminal outside nono:</p>
+  <pre class="command"><code>{{.PassphraseSetCommand}}</code></pre>
+  <p class="fine">Either path writes a PBKDF2 verifier at <span class="mono">{{.PassphrasePath}}</span>. The plaintext is never stored, rendered, or logged.</p>
+
+  <h3>Optional: register a passkey instead</h3>
+  <p class="fine">A WebAuthn passkey can still prove an execution approval, but on macOS platform passkeys are backed by iCloud Keychain and may synchronize to other devices. Prefer a local helper unless you specifically want that fallback.</p>
+  <p><a class="btn" href="{{.Link}}">Set up a passkey on localhost</a></p>
+  <p class="fine">All setup paths are localhost-only. Return to <a href="/r/{{.Request.ID}}">the request</a> afterwards.</p>
+</div>
+{{template "foot" .}}{{end}}

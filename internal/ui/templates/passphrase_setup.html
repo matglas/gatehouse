@@ -1,0 +1,45 @@
+{{define "passphrase_setup.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><span>shared passphrase</span></div>
+
+<section class="page-head">
+  <div>
+    <h1>Shared passphrase</h1>
+    <p class="sub">One human-only secret for remote sign in and remote execution approval.</p>
+  </div>
+</section>
+
+<div class="card decision">
+  {{if .PassphraseConfigured}}
+  <h3>Configured</h3>
+  <p class="lead">A shared passphrase is already enrolled for this state root.</p>
+  <p class="fine">It is stored as a PBKDF2 verifier at <span class="mono">{{.PassphrasePath}}</span>. The plaintext is never stored, rendered, or logged. To replace it deliberately, run <span class="mono">{{.PassphraseSetCommand}} --rotate</span> in Terminal outside nono.</p>
+  <p><a class="btn primary" href="/">Back to the inbox</a></p>
+  {{else}}
+  <h3>Set the shared passphrase</h3>
+  <p class="lead">This page runs only on loopback. Saving writes the verifier at <span class="mono">{{.PassphrasePath}}</span> and removes the setup code.</p>
+  {{if .PassphraseSetupError}}<div class="banner"><strong>{{.PassphraseSetupError}}</strong></div>{{end}}
+  <form method="post" action="/setup">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label for="passphrase-setup-code" class="setup-label">Setup code</label>
+    <input id="passphrase-setup-code" class="setup-code" type="password" name="setup_code"
+           autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus
+           placeholder="32 hex characters">
+    <p class="fine">Read <span class="mono">{{.PassphraseSetupCodePath}}</span> outside nono and enter it here. The code is never rendered in this page.</p>
+
+    <label for="passphrase-new" class="setup-label">New passphrase</label>
+    <input id="passphrase-new" class="setup-code" type="password" name="passphrase"
+           autocomplete="new-password" spellcheck="false" required>
+    <p class="fine">At least {{.PassphraseMinLength}} characters. The plaintext is never stored, rendered, or logged.</p>
+
+    <label for="passphrase-confirm" class="setup-label">Confirm passphrase</label>
+    <input id="passphrase-confirm" class="setup-code" type="password" name="confirm"
+           autocomplete="new-password" spellcheck="false" required>
+    <div class="form-actions">
+      <button class="btn primary" type="submit">Save shared passphrase</button>
+      <span class="fine">5 attempts per 5 minutes; loopback only.</span>
+    </div>
+  </form>
+  <p class="fine">You can also run <span class="mono">{{.PassphraseSetCommand}}</span> in Terminal outside nono.</p>
+  {{end}}
+</div>
+{{template "foot" .}}{{end}}

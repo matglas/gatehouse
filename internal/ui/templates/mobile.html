@@ -1,0 +1,282 @@
+{{define "m_head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0c0f">
+<meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
+{{if .AnyRunning}}<meta http-equiv="refresh" content="5">{{end}}
+<title>{{.Title}} · gatehouse</title>
+<style>{{.Style}}</style>
+</head>
+<body class="m-body{{if .Framed}} framed{{end}}">
+{{if .Framed}}{{template "status_bar" .}}{{end}}
+{{if .Dev}}<div class="m-banner"><b>DEV MODE — proof disabled.</b> Temp state and loopback only; never approve production work here.</div>{{end}}
+{{if .Flash}}<div class="m-flash">{{.Flash}}</div>{{end}}
+{{end}}
+
+{{define "m_foot"}}
+</body>
+</html>
+{{end}}
+
+{{define "status_bar"}}<div class="m-status" aria-hidden="true">
+  <span class="m-time">9:41</span>
+  <span class="m-status-r">
+    <span class="m-sig"><i></i><i></i><i></i></span>
+    <span class="m-5g">5G</span>
+    <span class="m-batt"><span></span></span>
+  </span>
+</div>{{end}}
+
+{{define "m_pill"}}<span class="m-pill b-{{.}}"><i></i>{{mobileLabel .}}</span>{{end}}
+
+{{define "m_chips"}}{{if eq .Mode "host"}}<span class="m-chip c-bad">outside nono</span>{{end}}{{if .Risk.Network}}<span class="m-chip c-net">network</span>{{end}}{{if .Risk.Creds}}<span class="m-chip c-bad">credentials</span>{{end}}{{if .Risk.Shell}}<span class="m-chip c-bad">shell</span>{{end}}{{if .Risk.WriteOutside}}<span class="m-chip c-warn">writes outside</span>{{end}}{{if .Risk.Checkpoints}}<span class="m-chip">{{.Risk.Checkpoints}} checkpoint{{if gt .Risk.Checkpoints 1}}s{{end}}</span>{{end}}{{end}}
+
+{{define "m_thread"}}{{if .Thread}}<section class="m-sec-block">
+  <h2 class="m-sec-h">Clarification</h2>
+  {{range .Thread}}<div class="m-msg {{.Who}}">
+    <div class="m-msg-head"><span>{{if eq .Who "you"}}you{{else}}{{$.Agent}}{{end}}</span><span>{{ago .At}}</span></div>
+    <p>{{.Text}}</p>
+  </div>{{end}}
+</section>{{end}}{{end}}
+
+{{define "mobile_inbox.html"}}{{template "m_head" .}}
+<header class="m-top">
+  <div class="m-brand"><span class="m-mark"><i></i><i></i><i></i></span>gatehouse</div>
+  <span class="m-topmeta">{{.Waiting}} waiting</span>
+</header>
+
+<div class="m-scroll">
+  <h1 class="m-h1">Inbox</h1>
+  <p class="m-sub">{{.Waiting}} need you · {{.Counts.Running}} executing</p>
+
+  <nav class="m-seg">
+    {{range .Filters}}<a class="{{if .On}}on{{end}}" href="/m?f={{.ID}}">{{.Label}}<b>{{.Count}}</b></a>{{end}}
+  </nav>
+
+  <div class="m-list">
+    {{if .Empty}}{{template "m_empty" .}}{{end}}
+    {{range .Requests}}<a class="m-card st-{{.State}}" href="/m/r/{{.ID}}">
+      <div class="m-card-top">{{template "m_pill" .State}}<span class="m-age">{{ago .Updated}}</span></div>
+      <div class="m-card-title">{{.Summary}}</div>
+      <div class="m-card-meta">{{.Agent}} <span class="dim">@</span> {{.Pane}} · {{lastTwo .Cwd}}</div>
+      <div class="m-card-chips">{{template "m_chips" .}}<span class="m-chip c-ghost">{{len .Steps}} steps</span></div>
+    </a>{{end}}
+  </div>
+</div>
+
+<nav class="m-tabs">
+  <a class="on" href="/m">Inbox<span>{{.Waiting}}</span></a>
+  <a href="/m/audit">Audit</a>
+</nav>
+{{template "m_foot" .}}{{end}}
+
+{{define "m_empty"}}{{if eq .Total 0}}
+<div class="m-empty">
+  <p class="m-empty-title">No requests yet</p>
+  <p class="m-empty-lede">Agents file runbooks with <code>gatehouse request</code>. Nothing executes until you approve it here.</p>
+  <div class="m-empty-actions">
+    <div class="m-empty-cmd"><code>gatehouse seed</code><span>load three demo requests</span></div>
+    <div class="m-empty-cmd"><code>gatehouse request runbook.yaml</code><span>file one from an agent session</span></div>
+  </div>
+</div>{{else}}
+<div class="m-empty">Nothing in this filter. <a href="/m">Show all</a>.</div>{{end}}{{end}}
+
+{{define "mobile_detail.html"}}{{template "m_head" .}}{{with .Request}}
+<header class="m-top m-top-detail">
+  <a class="m-back" href="/m" aria-label="Back to inbox">‹</a>
+  <span class="m-id mono">{{.ID}}</span>
+  {{template "m_pill" .State}}
+</header>
+
+<div class="m-scroll{{if openState .State}} has-bar{{else}} has-bar-closed{{end}}">
+  <h1 class="m-title">{{.Summary}}</h1>
+  <div class="m-sub">{{.Agent}} <span class="dim">@</span> {{.Pane}} · {{ago .Created}}</div>
+
+  {{with .Drift}}<div class="m-banner">
+    <b>Approval is stale.</b> {{.Summary}}
+    <div class="mono">head {{.HeadWas}} → {{.HeadNow}}</div>
+  </div>{{end}}
+  {{if eq .State "running"}}<div class="m-progress">
+    <div class="m-bar"><span style="width:{{mobileProgressPct .}}%"></span></div>
+    <div class="m-progress-meta"><span>step {{mobileProgressStep .}} of {{len .Steps}}</span><span class="mono">nono {{with .NonoSession}}{{.}}{{else}}—{{end}}</span></div>
+  </div>{{end}}
+
+  <div class="m-wall">
+    <span class="m-wall-kind">{{if eq .Trigger.Kind "denial"}}nono denial{{else}}explicit request{{end}}{{if eq .Mode "host"}} · host execution{{end}}</span>
+    <span>{{.Trigger.Label}}</span>
+    {{if .Trigger.Rule}}<code>{{.Trigger.Rule}}</code>{{end}}
+  </div>
+  {{if eq .Mode "host"}}<div class="m-banner"><b>Runs outside nono.</b> {{if .ModeReason}}{{.ModeReason}}{{else}}not expressible as a grant{{end}}. Steps execute directly as you; requires a verified proof, or the shared passphrase per approval from a remote session.</div>{{end}}
+
+  <details class="m-sec" open>
+    <summary><span>Runbook</span><b>{{len .Steps}} steps</b></summary>
+    <ol class="m-steps">
+      {{range $i, $s := .Steps}}<li class="m-step s-{{$s.State}}">
+        <div class="m-step-top">
+          <span class="m-step-num">{{stepNum $i}}</span>
+          <span class="m-step-title">{{$s.Title}}</span>
+          <span class="m-step-state">{{mobileStepLabel $s}}</span>
+        </div>
+        <code class="m-argv">{{range $s.Argv}}<span>{{.}}</span>{{end}}</code>
+        <div class="m-step-meta">
+          <span>{{$s.Timeout}}s</span>
+          {{range $s.Grant.Net}}<span class="g g-net">+{{.}}</span>{{end}}
+          {{range $s.Grant.FS}}<span class="g g-fs">+{{.}}</span>{{end}}
+          {{range $s.Grant.Sockets}}<span class="g g-sock">+{{.}}</span>{{end}}
+        </div>
+        {{if $s.Note}}<div class="m-step-note">{{$s.Note}}</div>{{end}}
+        {{with $s.Result}}{{if .Tail}}<pre class="m-out">{{.Tail}}</pre>{{end}}{{end}}
+      </li>
+      {{if $s.Checkpoint}}<li class="m-cp"><span>◆</span> pauses after this step — remaining steps need a new response</li>{{end}}{{end}}
+    </ol>
+    <p class="m-fine">argv only · no shell string</p>
+  </details>
+
+  <details class="m-sec">
+    <summary><span>Capability delta</span><b>union</b></summary>
+    <div class="m-kvs">
+      <div class="m-kv"><span>read</span><b>{{if .Union.FSRead}}{{join .Union.FSRead ", "}}{{else}}nothing new{{end}}</b></div>
+      <div class="m-kv"><span>write</span><b>{{if .Union.FSWrite}}{{join .Union.FSWrite ", "}}{{else}}nothing new{{end}}</b></div>
+      <div class="m-kv"><span>sockets</span><b>{{if .Union.Sockets}}{{join .Union.Sockets ", "}}{{else}}none{{end}}</b></div>
+      <div class="m-kv"><span>network</span><b>{{if .Union.Domains}}{{join .Union.Domains ", "}}{{else}}none{{end}}</b></div>
+      <div class="m-kv {{if .Union.Creds}}bad{{end}}"><span>credentials</span><b>{{if .Union.Creds}}{{join .Union.Creds ", "}}{{else}}none{{end}}</b></div>
+    </div>
+  </details>
+
+  <details class="m-sec">
+    <summary><span>Risk</span><b>{{if .Risk.Network}}network{{else}}local{{end}}{{if .Risk.Creds}} · creds{{end}}{{if .Risk.Checkpoints}} · {{.Risk.Checkpoints}} pause{{end}}</b></summary>
+    <div class="m-risk">
+      <div class="{{if .Risk.Network}}hot{{end}}"><b>{{if .Risk.Network}}yes{{else}}no{{end}}</b><span>network egress</span></div>
+      <div class="{{if .Risk.Creds}}bad{{end}}"><b>{{if .Risk.Creds}}yes{{else}}no{{end}}</b><span>credentials</span></div>
+      <div class="{{if .Risk.Shell}}bad{{end}}"><b>{{if .Risk.Shell}}yes{{else}}no{{end}}</b><span>shell step</span></div>
+      <div class="{{if .Risk.WriteOutside}}hot{{end}}"><b>{{if .Risk.WriteOutside}}yes{{else}}no{{end}}</b><span>writes outside</span></div>
+    </div>
+  </details>
+
+  <details class="m-sec">
+    <summary><span>Why the agent says so</span><b class="m-untrusted">untrusted</b></summary>
+    <p class="m-narrative">{{.Rationale}}</p>
+  </details>
+
+  <details class="m-sec">
+    <summary><span>Provenance</span><b>attested</b></summary>
+    <div class="m-kvs">
+      <div class="m-kv {{if eq .Mode "host"}}bad{{end}}"><span>execution</span><b>{{if eq .Mode "host"}}host · no sandbox{{else}}nono · per step{{end}}</b></div>
+      <div class="m-kv"><span>pane</span><b>{{.Pane}} · {{.Workspace}}</b></div>
+      <div class="m-kv"><span>session</span><b>{{.Session}}</b></div>
+      <div class="m-kv"><span>cwd</span><b>{{.Cwd}}</b></div>
+      <div class="m-kv"><span>cap sha</span><b>{{.CapSha}}</b></div>
+    </div>
+  </details>
+
+  <details class="m-sec">
+    <summary><span>Preconditions</span><b class="{{if .Drift}}m-bad{{end}}">{{if .Drift}}drifted{{else}}clean{{end}}</b></summary>
+    <div class="m-kvs">
+      <div class="m-kv {{if .Drift}}bad{{end}}"><span>head</span><b>{{headText .Preconditions.Head}}</b></div>
+      <div class="m-kv"><span>branch</span><b>{{headText .Preconditions.Branch}}</b></div>
+      <div class="m-kv"><span>worktree</span><b>{{dirtyText .Preconditions.Dirty}}</b></div>
+      <div class="m-kv"><span>profile</span><b>{{headText .Preconditions.ProfileSha}}</b></div>
+    </div>
+  </details>
+
+  {{template "m_thread" .}}
+</div>
+
+{{template "m_action_bar" $}}
+{{end}}{{template "m_foot" .}}{{end}}
+
+{{define "m_action_bar"}}{{with .Request}}{{if not (openState .State)}}
+<div class="m-bar-bottom m-bar-closed">
+  {{template "m_pill" .State}}
+  <span class="m-bar-text">{{if eq .State "running"}}executor holds the lease{{else if eq .State "approved"}}approved · waiting for the executor{{else}}{{with .Decision}}{{.Verb}} · {{ago .At}}{{else}}closed{{end}}{{end}}</span>
+  <a class="m-bar-link" href="/m">Inbox</a>
+</div>
+{{else}}
+<div class="m-bar-bottom">
+  <form method="post" action="/r/{{.ID}}/confirm" class="m-bar-form">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="back" value="/m/r/{{.ID}}">
+    <button class="m-btn primary" name="verb" value="{{primaryVerb .}}" type="submit">{{mobilePrimaryLabel .}}</button>
+    <details class="m-more">
+      <summary class="m-btn icon" aria-label="more actions">•••</summary>
+      <div class="m-sheet">
+        <div class="m-sheet-title">Other decisions</div>
+        {{if ne .Mode "host"}}<button class="m-sheet-row" name="verb" value="full" type="submit">
+          <span>Run · profile only</span><em>no step grants · profile only</em>
+        </button>{{end}}
+        <button class="m-sheet-row" name="verb" value="profile" type="submit">
+          <span>Draft profile change</span><em>no execution</em>
+        </button>
+        <button class="m-sheet-row" name="verb" value="info" type="submit">
+          <span>Info only</span><em>close without running</em>
+        </button>
+        <a class="m-sheet-row" href="/m/r/{{.ID}}/reply">
+          <span>Needs info</span><em>ask the agent</em>
+        </a>
+        <button class="m-sheet-row danger" name="verb" value="deny" type="submit">
+          <span>Deny</span><em>close with no execution</em>
+        </button>
+      </div>
+    </details>
+  </form>
+</div>
+{{end}}{{end}}{{end}}
+
+{{define "mobile_reply.html"}}{{template "m_head" .}}{{with .Request}}
+<header class="m-top m-top-detail">
+  <a class="m-back" href="/m/r/{{.ID}}" aria-label="Back">‹</a>
+  <span class="m-id mono">{{.ID}}</span>
+  <span class="m-topmeta">needs info</span>
+</header>
+
+<div class="m-scroll has-bar">
+  <h1 class="m-title">Ask the agent</h1>
+  <p class="m-sub">The request stays open. Your question goes back to the session that filed it.</p>
+
+  {{if .Thread}}{{template "m_thread" .}}{{else}}<p class="m-empty-inline">No messages yet.</p>{{end}}
+
+  <form method="post" action="/r/{{.ID}}/confirm" class="m-reply">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="back" value="/m/r/{{.ID}}">
+    <label class="m-label" for="note">Your question</label>
+    <textarea id="note" name="note" rows="4" placeholder="what do you need to know before deciding?" required></textarea>
+    <div class="m-reply-actions">
+      <a class="m-btn ghost" href="/m/r/{{.ID}}">Cancel</a>
+      <button class="m-btn primary" name="verb" value="needs-info" type="submit">Send</button>
+    </div>
+  </form>
+</div>
+{{end}}{{template "m_foot" .}}{{end}}
+
+{{define "mobile_audit.html"}}{{template "m_head" .}}
+<header class="m-top m-top-detail">
+  <a class="m-back" href="/m" aria-label="Back">‹</a>
+  <span class="m-id">Audit</span>
+  <span class="m-verify {{if .AuditHealth.OK}}ok{{else}}bad{{end}}"><i></i>{{if .AuditHealth.OK}}chain verified{{else}}verify failed{{end}}</span>
+</header>
+
+<div class="m-scroll has-bar-closed">
+  <p class="m-sub">{{len .Audit}} records · hash-chained · sealing segments keep a Merkle checkpoint · sandboxed steps link to nono sessions</p>
+  <div class="m-audits">
+    {{range .Audit}}<div class="m-audit">
+      <div class="m-audit-top">
+        <span class="m-atype">{{.Type}}</span>
+        <span class="m-age">{{clockOfTs .Ts}}</span>
+      </div>
+      <div class="m-audit-sub">
+        {{if hasPrefix .Subject "GH-"}}<a class="mono" href="/m/r/{{.Subject}}">{{.Subject}}</a>{{else}}<span class="mono dim">{{.Subject}}</span>{{end}}
+        <span class="mono dim">#{{.Seq}}</span>
+      </div>
+      <div class="m-audit-actor">{{.Actor}}{{if .NonoSession}} · nono {{.NonoSession}}{{end}}</div>
+    </div>{{end}}
+  </div>
+</div>
+
+<nav class="m-tabs">
+  <a href="/m">Inbox<span></span></a>
+  <a class="on" href="/m/audit">Audit</a>
+</nav>
+{{template "m_foot" .}}{{end}}

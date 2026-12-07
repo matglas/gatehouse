@@ -1,0 +1,97 @@
+# Agent Instructions
+
+gatehouse is a local human approval gate: an agent may ask for elevation, but a
+human decides and the executor runs only the frozen, approved bytes. The approval
+boundary is the product. Treat it as a security boundary, not a suggestion.
+
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and
+[SECURITY.md](SECURITY.md) for vulnerability reporting. Do not open a public
+issue or pull request for a vulnerability.
+
+## Using the gatehouse skill
+
+If the `gatehouse` agent skill is installed (see [skills/README.md](skills/README.md)),
+load it for the elevation workflow: detect a nono denial, write the smallest
+frozen runbook, file it with `gatehouse request --wait`, and stop at the human
+decision. The skill is the how-to; this file and SECURITY/CONTRIBUTING are the
+project policy.
+
+## Hard approval policy for agents
+
+- An agent may **file requests** (`gatehouse request`, `reply`, `cancel` its own
+  work) and **read status** (`status`, `wait`). That is the request/status
+  socket, and it is never permission to decide.
+- An agent **must never submit a decision** — not `approve-scoped`, `full`,
+  `resume`, `deny`, `needs-info`, `info`, or `profile` — against a production
+  `gatehouse serve`, and must never click, POST, or otherwise submit an approval
+  form there. Remote login is for the human only: an agent must never log in to
+  the remote UI, enter the shared passphrase, or reuse a human's session cookie.
+- Remote execution approval is a human ceremony. Even a logged-in remote session
+  never authorizes execution; the human must re-enter the shared passphrase for
+  each single-use approval token. Never ask the human to share that passphrase,
+  never read it from a helper, and never run the remote approval form yourself.
+- An agent **must never scrape a CSRF token** for the purpose of approving, and
+  must never drive a browser (Playwright, Chrome DevTools, AppleScript, `open`,
+  etc.) to reach an approval. Same-user agents can reach loopback; CSRF is not
+  authentication. This applies to login CSRF and session cookies as well.
+- **Approvals and approval-flow testing are allowed only against an explicit
+  dev serve**: `gatehouse serve --dev` (or `GATEHOUSE_DEV=1`) with a temporary
+  `GATEHOUSE_STATE` and a loopback host/port. An agent may submit a decision
+  only there, only to test the gate, and never against production. Never use the
+  real `~/.local/state/gatehouse`, never the live service, and never port 4137.
+- In dev mode dangerous approvals may use the local-confirm checkbox. In
+  production, **all** execution approvals (`approve-scoped`, `resume`, `full`)
+  require a verified local Touch ID or passphrase proof. A plain click never
+  executes. Remote execution requires the human to re-enter the shared
+  passphrase; Touch ID stays local/loopback. Do not try to mint, fake, or bypass
+  that proof. `deny`, `needs-info`, `info`, and `profile` do not execute and stay
+  click-only.
+- An agent **must never set or enter a passphrase**, and must never run
+  `gatehouse-passphrase set`, `gatehouse-passphrase confirm`,
+  `gatehouse-touch enroll`, or `gatehouse-touch confirm` against a production
+  serve. The shared passphrase (the same `passphrase.json` used for execution
+  proof and remote login) is human-only: never request it, capture it, pipe it,
+  log it, store it, or type it into the remote login or approval form. Only the
+  human runs those helpers and enters that passphrase.
+- First-run setup is human-only. Never open `/setup`, read or enter
+  `passphrase.setup-code` or `passkey.setup-code`, or run the launchd service
+  commands (`gatehouse service install|uninstall|status`) on the user's behalf.
+  The service runs `serve` outside nono; only the human installs, starts, or
+  stops it.
+- No browser-driven approvals in either mode unless the human is the one
+  authenticating the WebAuthn prompt. If a human is present, hand them the
+  localhost URL rather than automating the ceremony.
+- If an agent finds itself able to approve, stop and report the path; do not
+  demonstrate it.
+
+## Build and test
+
+Go 1.24 or newer. Dependencies are vendored; a normal build needs no network.
+
+```sh
+make build          # Go binary (bin/gatehouse); offline, -mod=vendor
+make helpers        # gatehouse-touch (macOS/Swift) + gatehouse-passphrase
+make test           # go test ./...
+go vet ./...
+```
+
+`make build` is Go-only. `make touch` needs Swift and ad-hoc codesigns the Touch
+ID helper; `make passphrase` builds the portable Go helper. The checks are the
+same ones CI runs; see [CONTRIBUTING.md](CONTRIBUTING.md) for the full macOS
+check and dev-serve command.
+
+## Non-interactive shell commands
+
+Always use non-interactive flags so a command cannot hang on a confirmation
+prompt:
+
+```sh
+cp -f source dest
+mv -f source dest
+rm -f file
+rm -rf directory
+```
+
+For tools that prompt, use their batch flags (for example
+`ssh -o BatchMode=yes`, `scp -o BatchMode=yes`, `apt-get -y`,
+`HOMEBREW_NO_AUTO_UPDATE=1 brew ...`).

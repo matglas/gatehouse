@@ -1,0 +1,502 @@
+// Package core holds the shared shapes, runbook handling, journal, and the
+// on-disk Store used by the UI, executor, and CLI. Its behavior is a faithful
+// port of the TypeScript reference under src/.
+package core
+
+import (
+	"strconv"
+	"time"
+)
+
+/* ── primitives ────────────────────────────────────────── */
+
+// ExecMode selects how a step is executed.
+type ExecMode string
+
+const (
+	ModeSandboxed ExecMode = "sandboxed"
+	ModeHost      ExecMode = "host"
+)
+
+// State is the lifecycle state of a request.
+type State string
+
+const (
+	StateNeedsYou      State = "needs_you"
+	StateNeedsInfo     State = "needs_info"
+	StateApproved      State = "approved"
+	StateRunning       State = "running"
+	StatePaused        State = "paused"
+	StateDrifted       State = "drifted"
+	StateSucceeded     State = "succeeded"
+	StateFailed        State = "failed"
+	StateIndeterminate State = "indeterminate"
+	StateDenied        State = "denied"
+	StateExpired       State = "expired"
+	StateCancelled     State = "cancelled"
+	StateSuperseded    State = "superseded"
+)
+
+// StepState is the per-step execution state.
+type StepState string
+
+const (
+	StepPending StepState = "pending"
+	StepOK      StepState = "ok"
+	StepFailed  StepState = "failed"
+	StepRunning StepState = "running"
+	StepSkipped StepState = "skipped"
+)
+
+// Ceremony is how a human confirmed a decision.
+type Ceremony string
+
+const (
+	CeremonyClick        Ceremony = "click"
+	CeremonyLocalConfirm Ceremony = "local-confirm"
+	CeremonyTouchID      Ceremony = "touch-id"
+	CeremonyPassphrase   Ceremony = "passphrase"
+)
+
+// Exit codes shared with the CLI.
+const (
+	ExitOK            = 0
+	ExitDenied        = 10
+	ExitExpired       = 11
+	ExitNeedsInfo     = 12
+	ExitDrifted       = 13
+	ExitPending       = 14
+	ExitFailed        = 20
+	ExitIndeterminate = 21
+	ExitInvalid       = 30
+	ExitRateLimited   = 31
+	ExitNotPermitted  = 32
+	ExitUnavailable   = 33
+)
+
+/* ── request shapes ────────────────────────────────────── */
+
+// Trigger describes why a request exists.
+type Trigger struct {
+	Kind   string `json:"kind"`
+	Label  string `json:"label"`
+	Rule   string `json:"rule,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// Grant is the UI-facing union of paths, domains, and sockets for one step.
+type Grant struct {
+	FS      []string `json:"fs"`
+	Net     []string `json:"net"`
+	Sockets []string `json:"sockets"`
+}
+
+// GrantSpec is the normalized per-step grant.
+type GrantSpec struct {
+	Read    []string `json:"read"`
+	Write   []string `json:"write"`
+	Network []string `json:"network"`
+	Sockets []string `json:"sockets"`
+}
+
+// Expect is a step's success expectation.
+type Expect struct {
+	Exit           *int    `json:"exit,omitempty"`
+	StdoutContains *string `json:"stdout_contains,omitempty"`
+}
+
+// StepSpec is a normalized, frozen step.
+type StepSpec struct {
+	Index      int               `json:"index"`
+	Name       string            `json:"name"`
+	Argv       []string          `json:"argv"`
+	Shell      bool              `json:"shell"`
+	Cwd        string            `json:"cwd,omitempty"`
+	TimeoutS   int               `json:"timeout_s"`
+	Env        map[string]string `json:"env,omitempty"`
+	Grant      GrantSpec         `json:"grant"`
+	Checkpoint bool              `json:"checkpoint"`
+	Expect     Expect            `json:"expect"`
+	Inputs     []string          `json:"inputs"`
+}
+
+// PreconditionFile records the approved sha of a declared input.
+type PreconditionFile struct {
+	Path string `json:"path"`
+	Sha  string `json:"sha"`
+}
+
+// Preconditions is the pre-approval snapshot attached to a request.
+type Preconditions struct {
+	Head       *string            `json:"head,omitempty"`
+	Branch     *string            `json:"branch,omitempty"`
+	Dirty      *bool              `json:"dirty,omitempty"`
+	ProfileSha *string            `json:"profileSha,omitempty"`
+	Files      []PreconditionFile `json:"files"`
+}
+
+// PreconditionSnapshot is the observed state captured at approval and checked
+// before every step.
+type PreconditionSnapshot struct {
+	Head       *string            `json:"head,omitempty"`
+	Branch     *string            `json:"branch,omitempty"`
+	Dirty      *bool              `json:"dirty,omitempty"`
+	ProfileSha *string            `json:"profileSha,omitempty"`
+	Files      []PreconditionFile `json:"files"`
+}
+
+// Drift explains why a request stopped: the approved and observed HEAD.
+type Drift struct {
+	HeadWas string `json:"headWas"`
+	HeadNow string `json:"headNow"`
+	Summary string `json:"summary"`
+}
+
+// Message is a thread entry.
+type Message struct {
+	Who  string `json:"who"`
+	At   int64  `json:"at"`
+	Text string `json:"text"`
+}
+
+// Decision is the inline approval summary shown on a request.
+type Decision struct {
+	Verb          string   `json:"verb"`
+	By            string   `json:"by"`
+	At            int64    `json:"at"`
+	Note          string   `json:"note,omitempty"`
+	Expires       int64    `json:"expires"`
+	Hash          string   `json:"hash"`
+	Ceremony      Ceremony `json:"ceremony"`
+	ProofVerified bool     `json:"proofVerified,omitempty"`
+	FromStep      *int     `json:"fromStep,omitempty"`
+}
+
+// Union is the deduplicated set of everything a runbook touches.
+type Union struct {
+	FSRead  []string `json:"fsRead"`
+	FSWrite []string `json:"fsWrite"`
+	Sockets []string `json:"sockets"`
+	Domains []string `json:"domains"`
+	Creds   []string `json:"creds"`
+}
+
+// Risk is the summary of dangerous properties.
+type Risk struct {
+	Network      bool `json:"network"`
+	Creds        bool `json:"creds"`
+	Shell        bool `json:"shell"`
+	WriteOutside bool `json:"writeOutside"`
+	Checkpoints  int  `json:"checkpoints"`
+}
+
+// Summary is the UI-facing union and risk of a runbook.
+type Summary struct {
+	Union Union `json:"union"`
+	Risk  Risk  `json:"risk"`
+}
+
+// StepView is the UI-facing step.
+type StepView struct {
+	Title      string          `json:"title"`
+	Argv       []string        `json:"argv"`
+	Cwd        string          `json:"cwd,omitempty"`
+	Timeout    int             `json:"timeout"`
+	Grant      Grant           `json:"grant"`
+	Checkpoint bool            `json:"checkpoint"`
+	Note       string          `json:"note,omitempty"`
+	State      StepState       `json:"state"`
+	Result     *StepResultView `json:"result,omitempty"`
+}
+
+// StepResultView is the UI-facing result of one step.
+type StepResultView struct {
+	Code int    `json:"code"`
+	Ms   int64  `json:"ms"`
+	Tail string `json:"tail,omitempty"`
+}
+
+// Request is the server-rendered view of a request.
+type Request struct {
+	ID            string        `json:"id"`
+	Mode          ExecMode      `json:"mode"`
+	ModeReason    string        `json:"modeReason,omitempty"`
+	State         State         `json:"state"`
+	Created       int64         `json:"created"`
+	Updated       int64         `json:"updated"`
+	Agent         string        `json:"agent"`
+	Pane          string        `json:"pane"`
+	Workspace     string        `json:"workspace"`
+	Session       string        `json:"session"`
+	Host          string        `json:"host"`
+	Cwd           string        `json:"cwd"`
+	CapSha        string        `json:"capSha"`
+	Summary       string        `json:"summary"`
+	Rationale     string        `json:"rationale"`
+	Trigger       Trigger       `json:"trigger"`
+	Steps         []StepView    `json:"steps"`
+	Union         Union         `json:"union"`
+	Preconditions Preconditions `json:"preconditions"`
+	Drift         *Drift        `json:"drift,omitempty"`
+	Thread        []Message     `json:"thread"`
+	Decision      *Decision     `json:"decision,omitempty"`
+	NonoSession   string        `json:"nonoSession,omitempty"`
+	TTLMinutes    int           `json:"ttlMinutes"`
+	Risk          Risk          `json:"risk"`
+	Parent        string        `json:"parent,omitempty"`
+}
+
+/* ── on-disk records ───────────────────────────────────── */
+
+// Provenance identifies the requesting agent and its environment.
+type Provenance struct {
+	Agent     string `json:"agent"`
+	Pane      string `json:"pane"`
+	Workspace string `json:"workspace"`
+	Session   string `json:"session"`
+	Host      string `json:"host"`
+	Cwd       string `json:"cwd"`
+	CapSha    string `json:"capSha"`
+	UID       int    `json:"uid"`
+}
+
+// RequestRecord is the immutable request document on disk.
+type RequestRecord struct {
+	ID            string        `json:"id"`
+	Created       int64         `json:"created"`
+	Source        string        `json:"source"`
+	Trigger       Trigger       `json:"trigger"`
+	Requester     Provenance    `json:"requester"`
+	Summary       string        `json:"summary"`
+	Rationale     string        `json:"rationale"`
+	Mode          ExecMode      `json:"mode"`
+	ModeReason    string        `json:"modeReason,omitempty"`
+	Profile       string        `json:"profile"`
+	RunbookSha    string        `json:"runbookSha"`
+	Steps         []StepSpec    `json:"steps"`
+	Preconditions Preconditions `json:"preconditions"`
+	TTLMinutes    int           `json:"ttlMinutes"`
+	Thread        []Message     `json:"thread"`
+	Parent        string        `json:"parent,omitempty"`
+}
+
+// StepResult is the executor's record for one step.
+type StepResult struct {
+	Index  int       `json:"index"`
+	State  StepState `json:"state"`
+	Exit   *int      `json:"exit,omitempty"`
+	Ms     *int64    `json:"ms,omitempty"`
+	Tail   string    `json:"tail,omitempty"`
+	Output string    `json:"output,omitempty"`
+}
+
+// StatusRecord is the mutable execution status on disk.
+type StatusRecord struct {
+	ID            string       `json:"id"`
+	State         State        `json:"state"`
+	Updated       int64        `json:"updated"`
+	Decision      *Decision    `json:"decision,omitempty"`
+	NonoSession   string       `json:"nonoSession,omitempty"`
+	CurrentStep   *int         `json:"currentStep,omitempty"`
+	PausedFrom    *int         `json:"pausedFrom,omitempty"`
+	LeaseUntil    *int64       `json:"leaseUntil,omitempty"`
+	InvocationSha string       `json:"invocationSha,omitempty"`
+	Error         string       `json:"error,omitempty"`
+	Drift         *Drift       `json:"drift,omitempty"`
+	Steps         []StepResult `json:"steps"`
+}
+
+// DecisionRecord is the persisted, single-use approval.
+type DecisionRecord struct {
+	ID            string               `json:"id"`
+	Verb          string               `json:"verb"`
+	Mode          ExecMode             `json:"mode"`
+	RunbookSha    string               `json:"runbookSha"`
+	InvocationSha string               `json:"invocationSha"`
+	Nonce         string               `json:"nonce"`
+	Approver      string               `json:"approver"`
+	CreatedAt     int64                `json:"createdAt"`
+	ExpiresAt     int64                `json:"expiresAt"`
+	Note          string               `json:"note,omitempty"`
+	FromStep      int                  `json:"fromStep"`
+	Ceremony      Ceremony             `json:"ceremony"`
+	ProofVerified bool                 `json:"proofVerified,omitempty"`
+	Narrowed      bool                 `json:"narrowed"`
+	Snapshot      PreconditionSnapshot `json:"snapshot"`
+	ConsumedAt    *int64               `json:"consumedAt,omitempty"`
+	// JournalSeq/JournalHash anchor this approval to the journal head at the
+	// moment it was written. The decision's own journal entry follows at
+	// JournalSeq+1 with prev == JournalHash.
+	JournalSeq  int64  `json:"journalSeq,omitempty"`
+	JournalHash string `json:"journalHash,omitempty"`
+}
+
+// FrozenRunbook is the re-parsed, verified runbook for a request.
+type FrozenRunbook struct {
+	Steps   []StepSpec
+	Mode    ExecMode
+	Profile string
+}
+
+/* ── agent-visible views ───────────────────────────────── */
+
+// PublicStep is the agent-safe step status.
+type PublicStep struct {
+	Index int       `json:"index"`
+	State StepState `json:"state"`
+	Exit  *int      `json:"exit,omitempty"`
+}
+
+// PublicStatus is the token-scoped status returned to an agent.
+type PublicStatus struct {
+	ID         string       `json:"id"`
+	State      State        `json:"state"`
+	Updated    int64        `json:"updated"`
+	Note       string       `json:"note,omitempty"`
+	PausedFrom *int         `json:"pausedFrom,omitempty"`
+	Error      string       `json:"error,omitempty"`
+	Drift      string       `json:"drift,omitempty"`
+	Steps      []PublicStep `json:"steps"`
+}
+
+/* ── helpers ───────────────────────────────────────────── */
+
+// Terminal reports whether a state is final and will not change again.
+func Terminal(s State) bool {
+	switch s {
+	case StateSucceeded, StateFailed, StateIndeterminate, StateDenied,
+		StateExpired, StateCancelled, StateSuperseded:
+		return true
+	}
+	return false
+}
+
+// IsOpen reports whether a request still needs human or agent attention.
+func IsOpen(s State) bool {
+	switch s {
+	case StateNeedsYou, StateNeedsInfo, StateDrifted, StatePaused:
+		return true
+	}
+	return false
+}
+
+// ExitFor maps a state to the CLI exit code (matching store.exitFor).
+func ExitFor(s State) int {
+	switch s {
+	case StateSucceeded:
+		return ExitOK
+	case StateDenied, StateCancelled:
+		return ExitDenied
+	case StateExpired:
+		return ExitExpired
+	case StateNeedsInfo:
+		return ExitNeedsInfo
+	case StateDrifted:
+		return ExitDrifted
+	case StateFailed:
+		return ExitFailed
+	case StateIndeterminate:
+		return ExitIndeterminate
+	default:
+		return ExitPending
+	}
+}
+
+// ExitForState is the model.ts variant, where cancelled falls through to
+// pending. Prefer ExitFor for CLI parity.
+func ExitForState(s State) int {
+	switch s {
+	case StateSucceeded:
+		return ExitOK
+	case StateDenied:
+		return ExitDenied
+	case StateExpired:
+		return ExitExpired
+	case StateNeedsInfo:
+		return ExitNeedsInfo
+	case StateDrifted:
+		return ExitDrifted
+	case StateFailed:
+		return ExitFailed
+	case StateIndeterminate:
+		return ExitIndeterminate
+	default:
+		return ExitPending
+	}
+}
+
+// DriftFrom builds a Drift, using an em dash for unknown hashes.
+func DriftFrom(summary, was, now string) Drift {
+	if was == "" {
+		was = "—"
+	}
+	if now == "" {
+		now = "—"
+	}
+	return Drift{HeadWas: was, HeadNow: now, Summary: summary}
+}
+
+// NewMessage builds a thread message.
+func NewMessage(who, text string, at int64) Message {
+	return Message{Who: who, At: at, Text: text}
+}
+
+// Counts is the dashboard summary of request states.
+type Counts struct {
+	NeedsYou  int `json:"needs_you"`
+	NeedsInfo int `json:"needs_info"`
+	Running   int `json:"running"`
+	Drifted   int `json:"drifted"`
+	Done      int `json:"done"`
+}
+
+// CountsOf computes the same dashboard counts as model.ts.
+func CountsOf(requests []Request) Counts {
+	var c Counts
+	for _, r := range requests {
+		switch r.State {
+		case StateNeedsYou:
+			c.NeedsYou++
+		case StateNeedsInfo:
+			c.NeedsInfo++
+		case StateRunning, StateApproved:
+			c.Running++
+		case StateDrifted:
+			c.Drifted++
+		case StateSucceeded, StateFailed, StateDenied, StateExpired,
+			StateCancelled, StateIndeterminate:
+			c.Done++
+		}
+	}
+	return c
+}
+
+// Ago renders a coarse relative time ("just now", "5m ago", "2h ago").
+func Ago(ms int64) string {
+	d := time.Now().UnixMilli() - ms
+	if d < 0 {
+		d = 0
+	}
+	m := (d + 30000) / 60000 // Math.round(d / 60_000)
+	if m < 1 {
+		return "just now"
+	}
+	if m < 60 {
+		return strconv.FormatInt(m, 10) + "m ago"
+	}
+	h := (m + 30) / 60
+	if h < 24 {
+		return strconv.FormatInt(h, 10) + "h ago"
+	}
+	return strconv.FormatInt((h+12)/24, 10) + "d ago"
+}
+
+// Clock renders local HH:MM, matching toLocaleTimeString("en-GB").
+func Clock(ms int64) string {
+	return time.UnixMilli(ms).Format("15:04")
+}
+
+// Stamp renders the UTC "YYYY-MM-DD HH:MM:SSZ" form used in views.
+func Stamp(ms int64) string {
+	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05Z")
+}

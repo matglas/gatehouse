@@ -1,0 +1,100 @@
+(function () {
+  "use strict";
+
+  var root = document.getElementById("gatehouse-confirm");
+  if (!root) return;
+  var status = document.getElementById("gatehouse-status");
+  var retry = document.getElementById("gatehouse-retry");
+
+  function setStatus(text, bad) {
+    if (!status) return;
+    status.textContent = text;
+    status.className = bad ? "fine warn" : "";
+  }
+
+  function toBytes(value) {
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    var s = String(value).replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    var bin = atob(s);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function b64url(buf) {
+    var bytes = new Uint8Array(buf);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function assertionJSON(cred) {
+    var r = cred.response;
+    var out = {
+      id: cred.id,
+      rawId: b64url(cred.rawId),
+      type: cred.type,
+      response: {
+        clientDataJSON: b64url(r.clientDataJSON),
+        authenticatorData: b64url(r.authenticatorData),
+        signature: b64url(r.signature)
+      },
+      clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
+    };
+    if (r.userHandle) out.response.userHandle = b64url(r.userHandle);
+    if (cred.authenticatorAttachment) out.authenticatorAttachment = cred.authenticatorAttachment;
+    return out;
+  }
+
+  async function run() {
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+      setStatus("This browser does not support WebAuthn.", true);
+      return;
+    }
+    var csrf = root.dataset.csrf;
+    setStatus("Waiting for Touch ID / passkey…", false);
+    try {
+      var begin = await fetch(root.dataset.begin, {
+        method: "POST",
+        headers: { "X-Gatehouse-CSRF": csrf },
+        credentials: "same-origin"
+      });
+      var beginData = await begin.json().catch(function () { return {}; });
+      if (!begin.ok) throw new Error(beginData.error || "could not start confirmation");
+
+      var publicKey = beginData.publicKey;
+      publicKey.challenge = toBytes(publicKey.challenge);
+      if (publicKey.allowCredentials) {
+        publicKey.allowCredentials = publicKey.allowCredentials.map(function (c) {
+          return Object.assign({}, c, { id: toBytes(c.id) });
+        });
+      }
+      publicKey.userVerification = "required";
+
+      var assertion = await navigator.credentials.get({ publicKey: publicKey });
+      setStatus("Verifying…", false);
+      var finish = await fetch(root.dataset.finish, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Gatehouse-CSRF": csrf,
+          "X-Gatehouse-Ceremony": root.dataset.ceremony
+        },
+        body: JSON.stringify(assertionJSON(assertion))
+      });
+      var finishData = await finish.json().catch(function () { return {}; });
+      if (!finish.ok || !finishData.ok) throw new Error(finishData.error || "verification failed");
+      setStatus("Approved.", false);
+      window.location = finishData.redirect || root.dataset.redirect;
+    } catch (err) {
+      setStatus("Not confirmed: " + (err && err.message ? err.message : err), true);
+    }
+  }
+
+  if (retry) retry.addEventListener("click", run);
+  run();
+})();

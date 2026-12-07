@@ -1,0 +1,38 @@
+{{define "remote_proof.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><a href="/r/{{.Request.ID}}" class="mono">{{.Request.ID}}</a><span>/</span><span>confirm</span></div>
+
+<section class="page-head detail-head">
+  <div>
+    <h1>Confirm this approval</h1>
+    <p class="sub"><span class="mono">{{.Request.ID}}</span> · {{.Request.Summary}}</p>
+  </div>
+  <div class="head-badges">{{template "badge" .Request.State}}{{template "chips" .Request}}</div>
+</section>
+
+<div class="card decision">
+  <h3>Re-enter the shared passphrase</h3>
+  <p class="lead">You are signed in remotely. Viewing a request does not authorize execution. Re-enter the shared passphrase to approve this one frozen runbook; the single-use token below is consumed whether the passphrase is right or wrong. Touch ID is local to the Mac and is not available from this session.</p>
+  <dl class="kvlist">
+    <div class="kv"><dt>verb</dt><dd class="mono">{{.Verb}}</dd></div>
+    <div class="kv"><dt>mode</dt><dd class="mono">{{.Request.Mode}}</dd></div>
+    <div class="kv"><dt>from step</dt><dd class="mono">{{.FromStep}}</dd></div>
+    <div class="kv"><dt>runbook sha256</dt><dd class="mono trunc">{{.RunbookSha}}</dd></div>
+    <div class="kv"><dt>invocation sha256</dt><dd class="mono trunc">{{.InvocationSha}}</dd></div>
+    {{if .Note}}<div class="kv"><dt>note</dt><dd>{{.Note}}</dd></div>{{end}}
+    <div class="kv"><dt>proof</dt><dd>shared passphrase · five minutes · single use</dd></div>
+  </dl>
+
+  <form method="post" action="/r/{{.Request.ID}}/passphrase">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="token" value="{{.TouchToken}}">
+    <label class="field"><span>Shared passphrase for this approval</span>
+      <input type="password" name="passphrase" autocomplete="current-password" required autofocus>
+    </label>
+    <div class="form-actions">
+      <button class="btn primary" type="submit">Re-enter passphrase and approve</button>
+      <a class="btn ghost" href="{{.BackURL}}">Back without approving</a>
+    </div>
+  </form>
+  <p class="fine">Wrong passphrase attempts are rate limited to 5 per 5 minutes. The token is consumed even when the passphrase is wrong, so start again from the request page if this proof fails.</p>
+</div>
+{{template "foot" .}}{{end}}

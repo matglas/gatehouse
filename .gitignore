@@ -1,0 +1,17 @@
+bin/
+.DS_Store
+*.log
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Local tooling metadata (not part of the public source tree)
+.beads/
+.agents/
+.claude/
+.codex/
+.cursor/

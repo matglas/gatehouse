@@ -1,0 +1,252 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-label="gatehouse architecture and data flow">
+  <defs>
+    <marker id="mb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3fb950"/>
+    </marker>
+    <marker id="mp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#a371f7"/>
+    </marker>
+    <marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d29922"/>
+    </marker>
+    <style>
+      text{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif}
+      .title{font-size:30px;font-weight:700;fill:#e6edf3}
+      .sub{font-size:14.5px;font-weight:400;fill:#8b949e}
+      .col{font-size:16px;font-weight:700}
+      .colsub{font-size:13px;font-weight:400;fill:#8b949e}
+      .box{fill:#0d1117;stroke:#30363d;stroke-width:1}
+      .bt{font-size:14.5px;font-weight:700;fill:#e6edf3}
+      .bd{font-size:13.5px;font-weight:400;fill:#c9d1d9}
+      .sm{font-size:12.5px;font-weight:400;fill:#8b949e}
+      .pill{fill:#0d1117;stroke:#30363d}
+      .pt{font-size:12.5px;font-weight:400;fill:#c9d1d9}
+      .num{font-size:12.5px;font-weight:700;fill:#0d1117}
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="1000" fill="#0d1117"/>
+
+  <!-- title -->
+  <text x="44" y="52" class="title">gatehouse · architecture &amp; data flow</text>
+  <text x="44" y="80" class="sub">Go · local, single-user · one long-lived process · Unix socket + server-rendered HTML</text>
+
+  <!-- ===================== AGENT SANDBOX ===================== -->
+  <rect x="32" y="104" width="360" height="560" rx="12" fill="#1a1f26" stroke="#d29922" stroke-width="1.5" stroke-dasharray="7 5"/>
+  <text x="52" y="134" class="col" fill="#e3b341">AGENT SANDBOX</text>
+  <text x="52" y="154" class="colsub">nono profile (GATEHOUSE_PROFILE) · untrusted</text>
+
+  <rect x="52" y="176" width="320" height="112" rx="8" class="box"/>
+  <text x="68" y="202" class="bt">Agent session (OpenCode)</text>
+  <text x="68" y="228" class="bd">runs inside nono; may be prompt-</text>
+  <text x="68" y="248" class="bd">injected or compromised</text>
+  <text x="68" y="268" class="bd">authors the request, not the decision</text>
+
+  <line x1="212" y1="288" x2="212" y2="316" stroke="#d29922" stroke-width="1.6" marker-end="url(#ma)"/>
+
+  <rect x="52" y="320" width="320" height="172" rx="8" class="box"/>
+  <text x="68" y="346" class="bt">gatehouse CLI</text>
+  <text x="68" y="370" class="bd">request · status · wait · reply</text>
+  <text x="68" y="390" class="bd">cancel · whoami · wrap</text>
+  <text x="68" y="414" class="bd">short-lived client process</text>
+  <text x="68" y="434" class="bd">speaks JSONL over ui.sock only</text>
+  <text x="68" y="454" class="bd">never reads state files</text>
+  <text x="68" y="474" class="bd">cannot write decisions or journal</text>
+
+  <rect x="52" y="506" width="320" height="84" rx="8" class="box" stroke="#d29922" stroke-dasharray="4 3"/>
+  <text x="68" y="530" class="bt">token cache — granted path</text>
+  <text x="68" y="554" class="bd">agent-tokens/&lt;session&gt;.token</text>
+  <text x="68" y="574" class="bd">0600 · bound to session string</text>
+
+  <text x="52" y="614" class="sm">Exactly two sandbox grants:</text>
+  <text x="52" y="632" class="sm">connect ui.sock · rw agent-tokens</text>
+
+  <!-- ===================== SUPERVISOR ===================== -->
+  <rect x="432" y="104" width="680" height="560" rx="12" fill="#0f1720" stroke="#388bfd" stroke-width="1.5"/>
+  <text x="452" y="134" class="col" fill="#79c0ff">GATEHOUSE SUPERVISOR — one process</text>
+  <text x="452" y="154" class="colsub">gatehouse serve · outside nono · as your user</text>
+
+  <rect x="452" y="176" width="300" height="206" rx="8" class="box"/>
+  <text x="468" y="202" class="bt">Unix socket RPC</text>
+  <text x="468" y="226" class="bd">$GATEHOUSE_STATE/ui.sock · 0600</text>
+  <text x="468" y="246" class="bd">one JSON object per line</text>
+  <text x="468" y="266" class="bd">hello → session token</text>
+  <text x="468" y="286" class="bd">request · revision · denial</text>
+  <text x="468" y="306" class="bd">status · message · cancel</text>
+  <text x="468" y="330" class="bd">token ↔ session binding</text>
+  <text x="468" y="350" class="bd">rate limit 20 / 10 min</text>
+  <text x="468" y="370" class="bd">inbox cap 200 open</text>
+
+  <rect x="772" y="176" width="320" height="206" rx="8" class="box"/>
+  <text x="788" y="202" class="bt">HTTP review UI · :4137</text>
+  <text x="788" y="226" class="bd">127.0.0.1 default · HOST=ZT</text>
+  <text x="788" y="246" class="bd">GET / · /r/:id · /audit · /m</text>
+  <text x="788" y="266" class="bd">first run /setup · remote /login</text>
+  <text x="788" y="286" class="bd">POST /r/:id/decision</text>
+  <text x="788" y="306" class="bd" fill="#a371f7">CSRF on every decision/reply</text>
+  <text x="788" y="326" class="bd" fill="#a371f7">exec proof: Touch ID / passphrase</text>
+  <text x="788" y="346" class="bd">for host/full/creds/shell/write-out</text>
+  <text x="788" y="366" class="bd">no review JS · closed CSP</text>
+
+  <rect x="452" y="402" width="640" height="132" rx="8" class="box"/>
+  <text x="468" y="428" class="bt">Store — shared state I/O, no exec path</text>
+  <text x="468" y="452" class="bd">normalize + freeze runbook bytes by sha256</text>
+  <text x="468" y="472" class="bd">request · decision · status · lease · journal</text>
+  <text x="468" y="492" class="bd">tokens · views · precondition snapshots</text>
+  <text x="468" y="512" class="bd">same Store for UI and executor</text>
+
+  <rect x="452" y="548" width="640" height="100" rx="8" class="box"/>
+  <text x="468" y="574" class="bt">Executor — separate package + goroutine</text>
+  <text x="468" y="596" class="bd">poll decisions · claim (O_EXCL + consumedAt)</text>
+  <text x="468" y="616" class="bd">verify frozen bytes, invocation hash, preconditions</text>
+  <text x="468" y="636" class="bd">no HTTP/RPC path reaches it; runs approved argv only</text>
+
+  <!-- internal arrows -->
+  <line x1="602" y1="382" x2="602" y2="402" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#mb)"/>
+  <line x1="932" y1="382" x2="932" y2="402" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#mb)"/>
+  <line x1="772" y1="534" x2="772" y2="548" stroke="#58a6ff" stroke-width="1.6" marker-start="url(#mb)" marker-end="url(#mb)"/>
+
+  <circle cx="612" cy="392" r="10" fill="#58a6ff"/>
+  <text x="612" y="396" class="num" text-anchor="middle">2</text>
+  <text x="628" y="396" class="sm">freeze runbook · write request/status</text>
+
+  <circle cx="942" cy="392" r="10" fill="#58a6ff"/>
+  <text x="942" y="396" class="num" text-anchor="middle">4</text>
+  <text x="958" y="396" class="sm">write decision</text>
+
+  <circle cx="782" cy="541" r="10" fill="#3fb950"/>
+  <text x="782" y="545" class="num" text-anchor="middle">5</text>
+  <text x="798" y="545" class="sm">claim + verify</text>
+
+  <!-- agent JSONL request / return -->
+  <path d="M 372 400 L 412 400 L 412 300 L 452 300" fill="none" stroke="#d29922" stroke-width="1.8" marker-end="url(#ma)"/>
+  <path d="M 452 320 L 412 320 L 412 432 L 372 432" fill="none" stroke="#58a6ff" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#mb)"/>
+  <circle cx="412" cy="374" r="10" fill="#d29922"/>
+  <text x="412" y="378" class="num" text-anchor="middle">1</text>
+  <text x="404" y="334" class="sm" fill="#e3b341" text-anchor="middle" transform="rotate(-90 404 334)">1 request</text>
+  <text x="376" y="452" class="sm" fill="#79c0ff">6 status</text>
+
+  <!-- ===================== EXECUTOR → CHILDREN ===================== -->
+  <rect x="1152" y="104" width="416" height="560" rx="12" fill="#0f1a14" stroke="#3fb950" stroke-width="1.5"/>
+  <text x="1172" y="134" class="col" fill="#7ee787">EXECUTOR → CHILD PROCESSES</text>
+  <text x="1172" y="154" class="colsub">the only exec path · one process per step</text>
+
+  <rect x="1172" y="176" width="376" height="196" rx="8" class="box"/>
+  <text x="1188" y="202" class="bt">sandboxed step</text>
+  <text x="1188" y="226" class="bd">nono run --profile &lt;profile&gt;</text>
+  <text x="1188" y="246" class="bd">  --read --write</text>
+  <text x="1188" y="266" class="bd">  --allow-unix-socket --allow-domain</text>
+  <text x="1188" y="286" class="bd">  --name gatehouse-&lt;id&gt;-&lt;step&gt;</text>
+  <text x="1188" y="306" class="bd">  -- &lt;argv&gt;</text>
+  <text x="1188" y="330" class="bd" fill="#7ee787">child process inside nono</text>
+  <text x="1188" y="350" class="bd">nono session per step</text>
+
+  <rect x="1172" y="396" width="376" height="148" rx="8" class="box"/>
+  <text x="1188" y="422" class="bt">host step</text>
+  <text x="1188" y="446" class="bd">raw argv directly</text>
+  <text x="1188" y="466" class="bd">as your user · outside nono</text>
+  <text x="1188" y="486" class="bd">never invokes nono</text>
+  <text x="1188" y="506" class="bd" fill="#e3b341">dangerous · Touch ID / passphrase proof</text>
+  <text x="1188" y="526" class="bd">no nono session; journal is the record</text>
+
+  <rect x="1172" y="568" width="376" height="72" rx="8" class="box"/>
+  <text x="1188" y="594" class="bt">every step</text>
+  <text x="1188" y="616" class="bd">timeout → SIGKILL process group</text>
+  <text x="1188" y="636" class="bd">capped head + 4 KB tail</text>
+
+  <!-- executor to child modes -->
+  <path d="M 1092 598 L 1140 598 L 1140 274 L 1172 274" fill="none" stroke="#3fb950" stroke-width="1.8" marker-end="url(#mg)"/>
+  <path d="M 1140 470 L 1172 470" fill="none" stroke="#3fb950" stroke-width="1.8" marker-end="url(#mg)"/>
+
+  <!-- ===================== STATE ===================== -->
+  <rect x="32" y="692" width="1080" height="140" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <text x="52" y="720" class="bt" fill="#e6edf3">STATE ROOT  ~/.local/state/gatehouse — mode 0700</text>
+
+  <g class="pill">
+    <rect x="52" y="728" width="160" height="30" rx="6"/>
+    <rect x="222" y="728" width="180" height="30" rx="6"/>
+    <rect x="412" y="728" width="210" height="30" rx="6"/>
+    <rect x="632" y="728" width="150" height="30" rx="6"/>
+    <rect x="792" y="728" width="170" height="30" rx="6"/>
+    <rect x="52" y="768" width="150" height="30" rx="6"/>
+    <rect x="212" y="768" width="150" height="30" rx="6"/>
+    <rect x="372" y="768" width="180" height="30" rx="6"/>
+    <rect x="562" y="768" width="170" height="30" rx="6"/>
+    <rect x="742" y="768" width="130" height="30" rx="6"/>
+    <rect x="882" y="768" width="100" height="30" rx="6"/>
+  </g>
+  <text x="60" y="747" class="pt">requests/GH-####.json</text>
+  <text x="230" y="747" class="pt">runbooks/&lt;sha256&gt;.txt</text>
+  <text x="420" y="747" class="pt">decisions/&lt;id&gt;-&lt;nonce&gt;.json</text>
+  <text x="640" y="747" class="pt">status/GH-####.json</text>
+  <text x="800" y="747" class="pt">outputs/GH-####/NN.log</text>
+  <text x="60" y="787" class="pt">leases/&lt;nonce&gt;.json</text>
+  <text x="220" y="787" class="pt">journal.jsonl</text>
+  <text x="380" y="787" class="pt">agent-tokens/&lt;session&gt;</text>
+  <text x="570" y="787" class="pt">profile-drafts/&lt;id&gt;</text>
+  <text x="750" y="787" class="pt">tokens/&lt;token&gt;</text>
+  <text x="890" y="787" class="pt">ui.sock 0600</text>
+  <text x="52" y="820" class="sm">plain append-only JSONL · no chain, no signature · shared by UI + executor</text>
+
+  <!-- process <-> state -->
+  <line x1="600" y1="664" x2="600" y2="692" stroke="#58a6ff" stroke-width="1.8" marker-start="url(#mb)" marker-end="url(#mb)"/>
+  <text x="612" y="682" class="sm">Store ↔ state</text>
+  <line x1="1000" y1="648" x2="1000" y2="692" stroke="#3fb950" stroke-width="1.8" marker-start="url(#mg)" marker-end="url(#mg)"/>
+  <circle cx="1000" cy="670" r="10" fill="#3fb950"/>
+  <text x="1000" y="674" class="num" text-anchor="middle">6</text>
+  <text x="1014" y="682" class="sm">status · outputs · journal</text>
+
+  <!-- ===================== HUMAN ===================== -->
+  <rect x="432" y="860" width="468" height="92" rx="10" fill="#1a1225" stroke="#a371f7" stroke-width="1.5"/>
+  <text x="452" y="886" class="bt" fill="#d2a8ff">Human reviewer</text>
+  <text x="452" y="908" class="bd">desktop · 127.0.0.1:4137 · or phone via remote login</text>
+  <text x="452" y="928" class="bd">review · decide · reply · re-enter passphrase per run</text>
+
+  <path d="M 900 906 L 1128 906 L 1128 320 L 1092 320" fill="none" stroke="#a371f7" stroke-width="1.8" marker-end="url(#mp)"/>
+  <circle cx="1010" cy="906" r="10" fill="#a371f7"/>
+  <text x="1010" y="910" class="num" text-anchor="middle">3</text>
+  <text x="930" y="890" class="sm" fill="#d2a8ff">3 · HTTP review / decide</text>
+
+  <!-- ===================== LEGEND ===================== -->
+  <rect x="32" y="844" width="368" height="116" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="52" y="870" class="bt" fill="#8b949e">LEGEND</text>
+  <rect x="52" y="884" width="96" height="7" rx="3.5" fill="none" stroke="#d29922" stroke-dasharray="5 4"/>
+  <text x="160" y="892" class="sm">nono boundary</text>
+  <line x1="52" y1="914" x2="148" y2="914" stroke="#a371f7" stroke-width="1.8"/>
+  <text x="160" y="918" class="sm">human input</text>
+  <line x1="52" y1="936" x2="148" y2="936" stroke="#58a6ff" stroke-width="1.8"/>
+  <text x="160" y="940" class="sm">state / data flow</text>
+  <line x1="52" y1="954" x2="148" y2="954" stroke="#3fb950" stroke-width="1.8"/>
+  <text x="160" y="958" class="sm">execution</text>
+
+  <!-- ===================== FLOW LIST ===================== -->
+  <rect x="1152" y="692" width="416" height="240" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="1172" y="720" class="bt">DATA FLOW</text>
+
+  <circle cx="1182" cy="750" r="9" fill="#d29922"/>
+  <text x="1182" y="754" class="num" text-anchor="middle">1</text>
+  <text x="1198" y="754" class="sm">agent files request over ui.sock</text>
+
+  <circle cx="1182" cy="780" r="9" fill="#58a6ff"/>
+  <text x="1182" y="784" class="num" text-anchor="middle">2</text>
+  <text x="1198" y="784" class="sm">UI freezes runbook; writes request + status</text>
+
+  <circle cx="1182" cy="810" r="9" fill="#a371f7"/>
+  <text x="1182" y="814" class="num" text-anchor="middle">3</text>
+  <text x="1198" y="814" class="sm">human reviews + decides over HTTP</text>
+
+  <circle cx="1182" cy="840" r="9" fill="#58a6ff"/>
+  <text x="1182" y="844" class="num" text-anchor="middle">4</text>
+  <text x="1198" y="844" class="sm">UI writes single-use decision (nonce + hashes)</text>
+
+  <circle cx="1182" cy="870" r="9" fill="#3fb950"/>
+  <text x="1182" y="874" class="num" text-anchor="middle">5</text>
+  <text x="1198" y="874" class="sm">executor claims, verifies, runs each step</text>
+
+  <circle cx="1182" cy="900" r="9" fill="#3fb950"/>
+  <text x="1182" y="904" class="num" text-anchor="middle">6</text>
+  <text x="1198" y="904" class="sm">results → status/outputs/journal; wait returns</text>
+</svg>

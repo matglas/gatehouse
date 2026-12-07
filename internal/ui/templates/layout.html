@@ -1,0 +1,84 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .Running}}<meta http-equiv="refresh" content="5">{{end}}
+<title>{{.Title}} · gatehouse</title>
+<style>{{.Style}}</style>
+</head>
+{{end}}
+
+{{define "topbar"}}
+<body>
+<header class="top">
+  <a class="brand" href="/">
+    <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+    <span class="brand-text">gatehouse<em>human gate</em></span>
+  </a>
+  <nav class="navs">
+    <a class="nav {{if eq .Active "inbox"}}on{{end}}" href="/">Inbox<span class="nav-n">{{.Waiting}}</span></a>
+    <a class="nav {{if eq .Active "audit"}}on{{end}}" href="/audit">Audit</a>
+    <span class="nav off">Runbooks<span class="nav-n">v2</span></span>
+    {{if .LoggedIn}}<a class="nav" href="/logout">Log out</a>{{end}}
+  </nav>
+  <div class="env">
+    <span class="env-dot"></span>
+    <span>nono <b>{{.Profile}}</b></span>
+    <span class="sep">/</span>
+    <span>executor <b>in-process</b></span>
+    <span class="sep">/</span>
+    <span>one supervised process</span>
+  </div>
+</header>
+{{if .Dev}}<div class="banner dev"><strong>DEV MODE — human-presence proof disabled.</strong> Execution approvals accept the local-confirm checkbox. Use temp state and loopback only; never approve production work in this mode.</div>{{end}}
+{{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
+<main>
+{{end}}
+
+{{define "foot"}}
+</main>
+<footer class="foot">
+  <span>gatehouse 0.1</span>
+</footer>
+</body>
+</html>
+{{end}}
+
+{{define "badge"}}<span class="badge b-{{.}}"><i></i>{{stateLabel .}}</span>{{end}}
+
+{{define "chips"}}{{if eq .Mode "host"}}<span class="chip c-danger" title="runs as you, outside nono">outside nono</span>{{end}}{{if .Risk.Network}}<span class="chip c-net">network</span>{{end}}{{if .Risk.Creds}}<span class="chip c-danger">credentials</span>{{end}}{{if .Risk.Shell}}<span class="chip c-danger">shell</span>{{end}}{{if .Risk.WriteOutside}}<span class="chip c-warn">writes outside</span>{{end}}{{if .Risk.Checkpoints}}<span class="chip">{{.Risk.Checkpoints}} checkpoint{{if gt .Risk.Checkpoints 1}}s{{end}}</span>{{end}}{{end}}
+
+{{define "drift_banner"}}<div class="banner drift">
+  <strong>Approval is stale.</strong> {{.Summary}}
+  <div class="mono drift-diff">head {{.HeadWas}} → {{.HeadNow}}</div>
+</div>{{end}}
+
+{{define "progress"}}<div class="progress">
+  <div class="bar"><span style="width:{{desktopProgressPct .}}%"></span></div>
+  <div class="progress-meta">
+    <span>step {{progressStep .}} of {{len .Steps}}</span>
+    <span>nono session <b class="mono">{{with .NonoSession}}{{.}}{{else}}—{{end}}</b></span>
+    <span>started {{ago .Updated}}</span>
+  </div>
+</div>{{end}}
+
+{{define "thread"}}{{if .Thread}}<div class="card">
+  <h3>Clarification</h3>
+  <div class="thread">
+    {{range .Thread}}<div class="msg {{.Who}}">
+      <div class="msg-head"><span>{{if eq .Who "you"}}you{{else}}{{$.Agent}}{{end}}</span><span>{{ago .At}}</span></div>
+      <p>{{.Text}}</p>
+    </div>{{end}}
+  </div>
+</div>{{end}}{{end}}
+
+{{define "refused.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="card"><h2>Refused</h2><p class="fine">This form is missing a valid CSRF token. Reload the page and try again.</p><p><a href="/">Back to the inbox</a></p></div>
+{{template "foot" .}}{{end}}
+
+{{define "not_found.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="card"><h2>No such request</h2><p class="fine">It may have expired and been archived.</p><p><a href="/">Back to the inbox</a></p></div>
+{{template "foot" .}}{{end}}

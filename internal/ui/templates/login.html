@@ -1,0 +1,27 @@
+{{define "login.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="card login-card">
+  <h2>Remote sign in</h2>
+  {{if .LoginDisabled}}
+  <p class="lead">Remote access is disabled because no shared passphrase is enrolled for this state root.</p>
+  <p>On the Mac that serves gatehouse, run:</p>
+  <pre class="command"><code>./bin/gatehouse-passphrase set</code></pre>
+  <p class="fine">This writes a PBKDF2 verifier at <span class="mono">{{.PassphrasePath}}</span>. The plaintext is never stored, rendered, or logged. Loopback access on the Mac stays unauthenticated. If you have only enrolled Touch ID, remote login stays disabled: the shared passphrase is what the remote form re-enters for each approval.</p>
+  {{else}}
+  <p class="lead">This UI is reachable from the network, so it requires the shared passphrase. Loopback access on the Mac is unauthenticated.</p>
+  {{if .LoginError}}<div class="banner"><strong>{{.LoginError}}</strong></div>{{end}}
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf" value="{{.LoginCSRF}}">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label class="field"><span>Shared passphrase</span>
+      <input type="password" name="passphrase" autocomplete="current-password" required autofocus>
+    </label>
+    <div class="form-actions">
+      <button class="btn primary" type="submit">Sign in</button>
+      <span class="fine">5 attempts per 5 minutes.</span>
+    </div>
+  </form>
+  <p class="fine">A session lasts 12 hours. Signing in authorizes viewing only; every execution approval still requires re-entering this passphrase for that single-use token.</p>
+  <p class="fine">Served over plain HTTP on a mesh/VPN: the passphrase and session cookie are not protected by TLS in transit. Prefer a trusted private network or a reverse proxy that terminates HTTPS.</p>
+  {{end}}
+</div>
+{{template "foot" .}}{{end}}

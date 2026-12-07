@@ -1,0 +1,13 @@
+gatehouse
+Copyright 2026 The gatehouse Authors
+
+gatehouse is a human approval gate for nono-sandboxed agent harnesses. An
+agent submits a frozen runbook; a human reviews it locally and produces a
+single-use decision; one supervised process executes the approved steps.
+
+This product includes third-party software. Each third-party component is
+distributed under its own license and retains its own copyright and
+attribution notices. See THIRD_PARTY_NOTICES.md for the inventory and the
+`vendor/` tree for the full license texts. Those licenses are compatible with
+the Apache License, Version 2.0, under which this project is distributed; the
+Apache License does not alter the terms of any third-party license.

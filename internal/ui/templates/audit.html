@@ -1,0 +1,50 @@
+{{define "audit.html"}}{{template "head" .}}{{template "topbar" .}}
+<section class="page-head">
+  <div>
+    <h1>Audit</h1>
+    <p class="sub">hash-chained ledger · sandboxed executions also reference a nono session · sealed segments keep a Merkle checkpoint · written by the one supervised process</p>
+  </div>
+  <div class="verify {{if .AuditHealth.OK}}ok{{else}}bad{{end}}">
+    <span class="dot"></span>
+    {{if .AuditHealth.OK}}chain verified{{else}}verification failed{{end}}{{if .AuditHealth.Legacy}} (legacy prefix){{end}} · {{len .Audit}} records
+  </div>
+</section>
+
+{{if not .AuditHealth.OK}}
+<div class="card">
+  <h3>Verification problems</h3>
+  <ul class="prose">
+    {{range .AuditHealth.Problems}}<li><code>{{.}}</code></li>{{end}}
+  </ul>
+  <p class="prose">Run <code>gatehouse journal verify --deep</code> outside nono for the full report.</p>
+</div>
+{{else if .AuditHealth.Folded}}
+<div class="card">
+  <h3>Folded segments</h3>
+  <p class="prose">{{range .AuditHealth.Folded}}seq {{.FromSeq}}–{{.ToSeq}} ({{.Count}} entries, root <code>{{.Root}}</code>) · {{end}}</p>
+  <p class="prose">Entries older than the 48h retention floor are dropped. The checkpoint that closed each segment, the fold record, and inclusion proofs for decisions and executions are kept, so a specific event stays provable.</p>
+</div>
+{{end}}
+
+<div class="card">
+  <table class="audit">
+    <thead><tr><th>#</th><th>time</th><th>type</th><th>actor</th><th>subject</th><th>mode</th><th>nono / session</th></tr></thead>
+    <tbody>
+      {{range .Audit}}<tr>
+        <td class="mono dim">{{.Seq}}</td>
+        <td class="mono dim">{{.Ts}}</td>
+        <td><span class="atype">{{.Type}}</span></td>
+        <td class="mono">{{.Actor}}</td>
+        <td>{{if hasPrefix .Subject "GH-"}}<a class="mono" href="/r/{{.Subject}}">{{.Subject}}</a>{{else}}<span class="mono dim">{{.Subject}}</span>{{end}}</td>
+        <td class="mono dim">{{auditMode .}}</td>
+        <td class="mono dim trunc">{{auditNono .}}</td>
+      </tr>{{end}}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h3>What this is, and is not</h3>
+  <p class="prose">Each record names the request, the mode, the frozen invocation hash, the human decision and the outcome. Sandboxed steps carry a <code>nono</code> session name you can look up independently; host steps have no sandbox and therefore no independent evidence. Records are chained: each entry hashes its predecessor, segments close with a Merkle checkpoint, and an anchor file records the newest head. That detects edits, reordering, and truncation — it does not stop someone who can rewrite the whole state directory, and it says nothing about events gatehouse never saw.</p>
+</div>
+{{template "foot" .}}{{end}}

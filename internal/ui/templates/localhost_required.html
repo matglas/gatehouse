@@ -1,0 +1,8 @@
+{{define "localhost_required.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="card">
+  <h2>Open this on localhost</h2>
+  <p class="fine">Human-presence proof and passkey registration only run on the <span class="mono">localhost</span> origin. WebAuthn is disabled for IP addresses and mesh names.</p>
+  <p><a class="btn primary" href="{{.Link}}">{{.Link}}</a></p>
+  <p class="fine">The request itself is unchanged; a remote session approves with the shared passphrase proof.</p>
+</div>
+{{template "foot" .}}{{end}}

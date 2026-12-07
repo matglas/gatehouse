@@ -1,0 +1,35 @@
+{{define "setup.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><span>passkey</span></div>
+
+<section class="page-head">
+  <div>
+    <h1>Register a passkey</h1>
+    <p class="sub">One credential for <span class="mono">{{.Profile}}</span>, stored under the gatehouse state root.</p>
+  </div>
+</section>
+
+<div class="card decision">
+  {{if .Message}}
+  <h3>{{if .SetupDisabled}}Setup unavailable{{else}}Passkey status{{end}}</h3>
+  <p class="lead">{{.Message}}</p>
+  <p class="fine">Execution approvals never fall back to the checkbox in production. <a href="/">Back to the inbox</a>.</p>
+  {{else}}
+  <h3>Touch ID / platform authenticator</h3>
+  <p class="lead">This registers one WebAuthn credential on http://localhost. It is a local fallback for execution approvals when neither a Touch ID key nor the shared passphrase is enrolled.</p>
+  <div id="gatehouse-setup"
+       data-csrf="{{.CSRF}}"
+       data-begin="/setup/passkey/begin"
+       data-finish="/setup/passkey/finish">
+    <label for="gatehouse-setup-code" class="setup-label">Human setup code</label>
+    <input id="gatehouse-setup-code" class="setup-code" type="password" name="setup_code"
+           autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="32 hex characters">
+    <p class="fine">Read <span class="mono">{{.SetupCodePath}}</span> outside nono and enter it here. The code is never rendered in this page.</p>
+    <p id="gatehouse-status" role="status">Waiting for Touch ID / passkey…</p>
+    <button id="gatehouse-retry" class="btn primary" type="button">Register passkey</button>
+  </div>
+  <noscript><p class="fine warn">Passkey registration needs JavaScript. Open <span class="mono">{{.LocalhostURL}}/setup/passkey</span> on this Mac.</p></noscript>
+  <p class="fine">Only one credential is stored. Registration is localhost-only and CSRF-protected.</p>
+  {{end}}
+</div>
+{{if not .Message}}<script src="/setup.js" defer></script>{{end}}
+{{template "foot" .}}{{end}}

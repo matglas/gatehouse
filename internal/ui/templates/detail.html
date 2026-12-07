@@ -1,0 +1,183 @@
+{{define "detail.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><span class="mono">{{.Request.ID}}</span></div>
+
+<section class="page-head detail-head">
+  <div>
+    <h1>{{.Request.Summary}}</h1>
+    <p class="sub">
+      <span class="mono">{{.Request.ID}}</span> · {{.Request.Agent}} <span class="dim">@</span> <span class="mono">{{.Request.Pane}}</span>
+      · created {{stamp .Request.Created}} · {{ago .Request.Created}}
+    </p>
+  </div>
+  <div class="head-badges">{{template "badge" .Request.State}}{{template "chips" .Request}}</div>
+</section>
+
+{{with .Request.Drift}}{{template "drift_banner" .}}{{end}}
+{{if eq .Request.State "running"}}{{template "progress" .Request}}{{end}}
+{{if eq .Request.Mode "host"}}<div class="banner host"><strong>Runs outside nono.</strong> {{if .Request.ModeReason}}{{.Request.ModeReason}}{{else}}the operation is not expressible as a profile grant{{end}} — every step executes directly as you. Requires a verified proof: Touch ID or the shared passphrase on the Mac, or the shared passphrase per approval from a remote session.</div>{{end}}
+
+<div class="cols">
+  <div class="col-main">
+
+    <div class="card want">
+      <div class="card-head">
+        <h2>What it wants</h2>
+        <span class="tag">{{if eq .Request.Trigger.Kind "denial"}}escalated from a denial{{else}}explicit request{{end}}</span>
+      </div>
+      <p class="lead">{{.Request.Summary}}</p>
+      <div class="narrative">
+        <div class="narrative-head"><span class="pill untrusted">agent narrative · untrusted</span><span class="dim">plain text, never rendered as markup</span></div>
+        <p>{{.Request.Rationale}}</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Runbook</h2>
+        <span class="tag">{{if eq .Request.Mode "host"}}execution · host (no sandbox){{else}}execution · nono per step{{end}} · {{len .Request.Steps}} steps</span>
+      </div>
+      <ol class="steps">
+        {{range $i, $s := .Request.Steps}}<li class="step s-{{$s.State}}">
+          <div class="step-num">{{stepNum $i}}</div>
+          <div class="step-body">
+            <div class="step-head">
+              <span class="step-title">{{$s.Title}}</span>
+              <span class="step-state">{{stepLabel $s}}</span>
+            </div>
+            <code class="argv">{{range $s.Argv}}<span>{{.}}</span>{{end}}</code>
+            <div class="step-meta">
+              {{if $s.Cwd}}<span>cwd <b>{{$s.Cwd}}</b></span>{{end}}
+              <span>timeout {{$s.Timeout}}s</span>
+              {{if or $s.Grant.FS $s.Grant.Net $s.Grant.Sockets}}<span class="grants">{{range $s.Grant.FS}}<span class="g g-fs">+ {{.}}</span>{{end}}{{range $s.Grant.Net}}<span class="g g-net">+ {{.}}</span>{{end}}{{range $s.Grant.Sockets}}<span class="g g-sock">+ {{.}}</span>{{end}}</span>{{else}}<span class="g g-none">no extra grants</span>{{end}}
+            </div>
+            {{if $s.Note}}<div class="step-note">{{$s.Note}}</div>{{end}}
+            {{with $s.Result}}{{if .Tail}}<pre class="step-out">{{.Tail}}</pre>{{end}}{{end}}
+          </div>
+        </li>
+        {{if $s.Checkpoint}}<li class="checkpoint"><span class="cp-mark">◆</span> pauses after this step — the remaining steps need a new response</li>{{end}}{{end}}
+      </ol>
+      <p class="fine">argv arrays only · parameters already substituted · no shell string is ever built</p>
+    </div>
+
+    {{template "thread" .Request}}
+    {{if .Request.Thread}}<div class="card note-card"><h3>Reply</h3><form method="post" action="/r/{{.Request.ID}}/confirm"><input type="hidden" name="csrf" value="{{.CSRF}}"><textarea name="note" rows="3" placeholder="answer the agent, or ask something else"></textarea><button class="btn ghost" name="verb" value="needs-info" type="submit">Send</button></form></div>{{end}}
+  </div>
+
+  <aside class="col-side">
+    {{template "decision" .}}
+
+    <div class="card">
+      <h3>Provenance <span class="lock" title="attested from the environment, not claimed by the agent">attested</span></h3>
+      <dl class="kvlist">
+        <div class="kv"><dt>agent</dt><dd class="mono">{{.Request.Agent}}</dd></div>
+        <div class="kv {{if eq .Request.Mode "host"}}bad{{end}}"><dt>execution</dt><dd class="mono">{{if eq .Request.Mode "host"}}host · no sandbox{{else}}nono · per step{{end}}</dd></div>
+        <div class="kv"><dt>herdr pane</dt><dd class="mono">{{.Request.Pane}} · {{.Request.Workspace}}</dd></div>
+        <div class="kv"><dt>opencode session</dt><dd class="mono">{{.Request.Session}}</dd></div>
+        <div class="kv"><dt>cwd</dt><dd class="mono">{{.Request.Cwd}}</dd></div>
+        <div class="kv"><dt>host / uid</dt><dd class="mono">{{.Request.Host}} · 501</dd></div>
+        <div class="kv"><dt>cap file sha256</dt><dd class="mono">{{.Request.CapSha}}</dd></div>
+      </dl>
+      <p class="fine">identity stamped by the in-sandbox CLI from inherited env and recorded here; v1 does not independently verify it.</p>
+    </div>
+
+    <div class="card">
+      <h3>The wall</h3>
+      <div class="wall">
+        <div class="wall-kind">{{if eq .Request.Trigger.Kind "denial"}}denial{{else}}request{{end}}</div>
+        <div class="mono">{{.Request.Trigger.Label}}</div>
+        {{if .Request.Trigger.Rule}}<div class="rule mono">{{.Request.Trigger.Rule}}</div>{{end}}
+      </div>
+      {{if .Request.Trigger.Detail}}<p class="detail-text">{{.Request.Trigger.Detail}}</p>{{end}}
+    </div>
+
+    <div class="card">
+      <h3>Capability delta <span class="tag">union</span></h3>
+      <div class="delta">
+        <div class="delta-row"><span class="delta-label">read</span>{{template "option_list" .Request.Union.FSRead}}{{if not .Request.Union.FSRead}}<p class="none">nothing new</p>{{end}}</div>
+        <div class="delta-row"><span class="delta-label">write</span>{{template "option_list" .Request.Union.FSWrite}}{{if not .Request.Union.FSWrite}}<p class="none">nothing new</p>{{end}}</div>
+        <div class="delta-row"><span class="delta-label">sockets</span>{{template "option_list" .Request.Union.Sockets}}{{if not .Request.Union.Sockets}}<p class="none">none</p>{{end}}</div>
+        <div class="delta-row"><span class="delta-label">network</span>{{template "option_list" .Request.Union.Domains}}{{if not .Request.Union.Domains}}<p class="none">east-west none</p>{{end}}</div>
+        <div class="delta-row"><span class="delta-label danger-text">credentials</span>{{if .Request.Union.Creds}}<ul class="opts danger">{{range .Request.Union.Creds}}<li class="mono">{{.}}</li>{{end}}</ul>{{else}}<p class="none">none</p>{{end}}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Computed risk</h3>
+      <div class="risk-grid">
+        <div class="risk {{if .Request.Risk.Network}}hot{{end}}"><b>{{if .Request.Risk.Network}}yes{{else}}no{{end}}</b><span>network egress</span></div>
+        <div class="risk {{if .Request.Risk.Creds}}bad{{end}}"><b>{{if .Request.Risk.Creds}}yes{{else}}no{{end}}</b><span>credential paths</span></div>
+        <div class="risk {{if .Request.Risk.Shell}}bad{{end}}"><b>{{if .Request.Risk.Shell}}yes{{else}}no{{end}}</b><span>shell step</span></div>
+        <div class="risk {{if .Request.Risk.WriteOutside}}hot{{end}}"><b>{{if .Request.Risk.WriteOutside}}yes{{else}}no{{end}}</b><span>writes outside cwd</span></div>
+      </div>
+      <p class="fine">computed from the frozen argv and profile · never from the agent's prose.</p>
+    </div>
+
+    <div class="card">
+      <h3>Preconditions</h3>
+      <dl class="kvlist">
+        <div class="kv {{if .Request.Drift}}bad{{end}}"><dt>git head</dt><dd class="mono">{{headText .Request.Preconditions.Head}}</dd></div>
+        <div class="kv"><dt>branch</dt><dd class="mono">{{headText .Request.Preconditions.Branch}}</dd></div>
+        <div class="kv {{if dirtyBool .Request.Preconditions.Dirty}}warn{{end}}"><dt>worktree</dt><dd class="mono">{{dirtyText .Request.Preconditions.Dirty}}</dd></div>
+        <div class="kv"><dt>profile sha</dt><dd class="mono">{{headText .Request.Preconditions.ProfileSha}}</dd></div>
+        {{range .Request.Preconditions.Files}}<div class="kv"><dt>{{.Path}}</dt><dd class="mono">{{.Sha}}</dd></div>{{end}}
+      </dl>
+      <p class="fine">re-checked at claim · any drift refuses execution.</p>
+    </div>
+  </aside>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "option_list"}}{{if .}}<ul class="opts">{{range .}}<li class="mono">{{.}}</li>{{end}}</ul>{{end}}{{end}}
+
+{{define "decision"}}{{with .Request}}
+{{if not (openState .State)}}
+<div class="card decision">
+  <h3>Decision</h3>
+  {{with .Decision}}
+  <div class="kv"><dt>verb</dt><dd class="mono">{{.Verb}}</dd></div>
+  <div class="kv"><dt>by</dt><dd class="mono">{{.By}}</dd></div>
+  <div class="kv"><dt>ceremony</dt><dd>{{if eq .Ceremony "touch-id"}}Touch ID / passkey · verified{{else if eq .Ceremony "local-confirm"}}local confirmation{{else}}click{{end}}</dd></div>
+  <div class="kv"><dt>binding</dt><dd class="mono trunc">{{with .Hash}}{{.}}{{else}}—{{end}}</dd></div>
+  {{if .Note}}<p class="quote">{{.Note}}</p>{{end}}
+  {{else}}
+  <div class="kv"><dt>verb</dt><dd class="mono">—</dd></div>
+  <div class="kv"><dt>by</dt><dd class="mono">—</dd></div>
+  <div class="kv"><dt>ceremony</dt><dd>click</dd></div>
+  <div class="kv"><dt>binding</dt><dd class="mono trunc">—</dd></div>
+  {{end}}
+  <p class="fine">{{if eq .State "running"}}lease held by the in-process executor · heartbeat 10s{{else if eq .State "approved"}}approved · waiting for the executor to claim it{{else}}closed{{end}}</p>
+</div>
+{{else}}
+<div class="card decision">
+  <h3>Your call</h3>
+  {{if eq .State "paused"}}<div class="banner"><strong>Paused after the checkpoint step.</strong> The remaining steps need a new response.</div>{{end}}
+  <form method="post" action="/r/{{.ID}}/confirm">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <textarea name="note" rows="2" placeholder="optional note back to the agent"></textarea>
+    <button class="btn primary{{if eq .Mode "host"}} host{{end}}" name="verb" value="{{primaryVerb .}}" type="submit">
+      {{desktopPrimaryLabel .}}
+    </button>
+    <p class="fine">{{if eq .Mode "host"}}runs as you, with no sandbox. every step is a separate process.{{else}}profile + step grants runs each step as its own nono run with the grants shown, once.{{end}}</p>
+    {{if $.Dev}}<label class="confirm"><input type="checkbox" name="local_confirm"> I am at this machine and confirm this locally (dev mode)</label>{{end}}
+    <div class="btn-row">
+      {{if ne .Mode "host"}}<button class="btn" name="verb" value="full" type="submit">Run · profile only</button>{{end}}
+      <button class="btn" name="verb" value="profile" type="submit">Draft profile change</button>
+      <button class="btn" name="verb" value="info" type="submit">Info only</button>
+    </div>
+    {{if ne .Mode "host"}}<p class="fine">Profile only uses the profile without the runbook's step grants; it does not add access beyond the profile.</p>{{end}}
+    <div class="btn-row">
+      <button class="btn ghost" name="verb" value="needs-info" type="submit">Needs info</button>
+      <button class="btn ghost danger-text" name="verb" value="deny" type="submit">Deny</button>
+    </div>
+  </form>
+  {{if not $.Dev}}
+  <p class="fine {{if isDanger .}}warn{{end}}">
+    {{if eq .Mode "host"}}host execution requires a verified proof: Touch ID or the shared passphrase on the Mac. From a remote session, re-enter the shared passphrase for each approval.{{else if isDanger .}}this request touches credentials, a shell, or paths outside the project — it needs a verified proof: Touch ID or the shared passphrase on the Mac. From a remote session, re-enter the shared passphrase for each approval.{{else}}every execution approval needs a verified proof: Touch ID or the shared passphrase on the Mac. A remote session must re-enter the shared passphrase for each approval; being signed in never authorizes execution.{{end}}
+  </p>
+  {{if $.Remote}}<p class="fine">Remote session: approval opens a passphrase proof page for this single-use token. Touch ID stays local to the Mac.</p>{{end}}
+  <p class="fine">Optional fallback on localhost: <a href="/setup/passkey">register a passkey</a> when no Touch ID key or passphrase is enrolled.</p>
+  {{else}}
+  <p class="fine warn">DEV MODE — proof is disabled. Execution approvals accept the checkbox; use temp state only.</p>
+  {{end}}
+</div>
+{{end}}{{end}}{{end}}

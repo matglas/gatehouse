@@ -1,0 +1,12 @@
+gatehouse: 1
+summary: Smoke test — host echo (dangerous)
+rationale: Verify the dangerous gate. Approving from loopback without the confirmation checkbox is refused; with it, the executor runs this inert command as you.
+mode: host
+ttl: 15m
+steps:
+  - name: Echo a host marker
+    run: ["/bin/echo", "host-ok"]
+    timeout: 10s
+    expect:
+      exit: 0
+      stdout_contains: host-ok
