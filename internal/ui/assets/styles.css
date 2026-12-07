@@ -293,6 +293,25 @@ main > .card + .card { margin-top: 14px; }
 .progress-meta { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 7px; font-size: 11px; color: var(--dim); }
 .progress-meta b { color: var(--muted); font-weight: 400; }
 
+/* ── inbox arrival (result page) ───────────────────────── */
+
+.arrival { position: fixed; inset: 0 0 auto 0; z-index: 60; pointer-events: none; }
+.arrival-bar { height: 3px; background: rgba(232, 176, 75, 0.16); overflow: hidden; }
+.arrival-bar span { display: block; width: 100%; height: 100%; background: var(--amber); transform: scaleX(0); transform-origin: left center; }
+.arrival-note {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+  z-index: 60; padding: 7px 12px; border-radius: 20px;
+  background: #1d1811; border: 1px solid #4a3c1e; color: #e6bd7f;
+  font: 11.5px var(--mono); white-space: nowrap;
+}
+.arrival-note b { color: #f5d79a; font-weight: 500; }
+@media (prefers-reduced-motion: reduce) {
+  .arrival-bar span { transform: scaleX(1); }
+}
+@media (max-width: 680px) {
+  .arrival-note { bottom: 68px; }
+}
+
 /* ── decision panel ────────────────────────────────────── */
 
 .decision { border-color: #2b3442; }

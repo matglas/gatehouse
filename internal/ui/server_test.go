@@ -853,6 +853,140 @@ func TestInboxAutoRefreshesForNewRequests(t *testing.T) {
 	}
 }
 
+func TestInboxVersionReportsNewInboxItems(t *testing.T) {
+	ts := newTestServer(t)
+
+	read := func() (int, string, struct {
+		Total  int    `json:"total"`
+		Newest string `json:"newest"`
+	}) {
+		var v struct {
+			Total  int    `json:"total"`
+			Newest string `json:"newest"`
+		}
+		status, body, header := ts.get(t, "/inbox/version")
+		if status != http.StatusOK {
+			t.Fatalf("GET /inbox/version = %d", status)
+		}
+		if ct := header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+			t.Fatalf("version Content-Type = %q", ct)
+		}
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatalf("version JSON: %v\n%s", err, body)
+		}
+		return status, body, v
+	}
+
+	_, _, empty := read()
+	if empty.Total != 0 || empty.Newest != "" {
+		t.Fatalf("empty version = %+v", empty)
+	}
+
+	first := ts.create(t, "ses-version-one", nil)
+	_, _, one := read()
+	if one.Total != 1 || one.Newest != first.ID {
+		t.Fatalf("version after first = %+v, want total 1 newest %s", one, first.ID)
+	}
+
+	second := ts.create(t, "ses-version-two", nil)
+	_, body, two := read()
+	if two.Total != 2 {
+		t.Fatalf("version after second = %+v, body %s", two, body)
+	}
+	if two.Newest != first.ID && two.Newest != second.ID {
+		t.Fatalf("version newest = %q, want one of the filed requests", two.Newest)
+	}
+
+	res, _ := ts.postForm(t, "/inbox/version", url.Values{})
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /inbox/version = %d", res.StatusCode)
+	}
+	if allow := res.Header.Get("Allow"); allow != http.MethodGet {
+		t.Fatalf("POST /inbox/version Allow = %q", allow)
+	}
+}
+
+func TestResultPageWatchesInbox(t *testing.T) {
+	ts := newTestServer(t)
+	created := ts.create(t, "ses-result-watch", nil)
+	st := *ts.store.Status(created.ID)
+	st.State = core.StateSucceeded
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+
+	status, html, header := ts.get(t, "/r/"+created.ID)
+	if status != http.StatusOK {
+		t.Fatalf("GET result page = %d", status)
+	}
+	for _, want := range []string{
+		`id="gh-watch"`,
+		`data-version-url="/inbox/version"`,
+		`data-newest="` + created.ID + `"`,
+		`data-total="1"`,
+		`data-seconds="6"`,
+		`src="/watch.js"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("result page missing %q:\n%s", want, html)
+		}
+	}
+	if strings.Contains(html, `http-equiv="refresh"`) {
+		t.Fatal("result page still has a meta refresh that would reset the watcher")
+	}
+	csp := header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "connect-src 'self'") {
+		t.Fatalf("result page CSP does not allow the watcher: %q", csp)
+	}
+
+	status, js, jsHeader := ts.get(t, "/watch.js")
+	if status != http.StatusOK {
+		t.Fatalf("GET /watch.js = %d", status)
+	}
+	if ct := jsHeader.Get("Content-Type"); !strings.HasPrefix(ct, "application/javascript") {
+		t.Fatalf("watch.js Content-Type = %q", ct)
+	}
+	if !strings.Contains(js, "gh-watch") {
+		t.Fatal("watch.js does not target the result-page watcher element")
+	}
+
+	// A new request is what the watcher sees on its next poll.
+	ts.create(t, "ses-result-watch-next", nil)
+	_, body, _ := ts.get(t, "/inbox/version")
+	var version struct {
+		Total int `json:"total"`
+	}
+	if err := json.Unmarshal([]byte(body), &version); err != nil {
+		t.Fatalf("version JSON: %v", err)
+	}
+	if version.Total != 2 {
+		t.Fatalf("version total after a new request = %d, want 2", version.Total)
+	}
+}
+
+func TestOpenDetailDoesNotWatchInbox(t *testing.T) {
+	ts := newTestServer(t)
+	created := ts.create(t, "ses-no-watch", nil)
+
+	for _, state := range []core.State{core.StateNeedsYou, core.StateApproved, core.StateRunning} {
+		st := *ts.store.Status(created.ID)
+		st.State = state
+		if err := ts.store.SaveStatus(st); err != nil {
+			t.Fatal(err)
+		}
+		status, html, header := ts.get(t, "/r/"+created.ID)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s detail = %d", state, status)
+		}
+		if strings.Contains(html, `id="gh-watch"`) || strings.Contains(html, `src="/watch.js"`) {
+			t.Fatalf("%s detail armed the inbox watcher", state)
+		}
+		if csp := header.Get("Content-Security-Policy"); strings.Contains(csp, "script-src") {
+			t.Fatalf("%s detail opted into scripts: %q", state, csp)
+		}
+	}
+}
+
 func TestInboxDefaultsToNeedsYou(t *testing.T) {
 	ts := newTestServer(t)
 	waiting := ts.create(t, "ses-waiting", nil)

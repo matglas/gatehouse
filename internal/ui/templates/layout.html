@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
-{{if .ConfigApplied}}<meta http-equiv="refresh" content="1;url={{.ConfigNewURL}}">{{else if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .Running}}<meta http-equiv="refresh" content="5">{{end}}
+{{if .Watch}}{{else if .ConfigApplied}}<meta http-equiv="refresh" content="1;url={{.ConfigNewURL}}">{{else if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .Running}}<meta http-equiv="refresh" content="5">{{end}}
 <title>{{.Title}} · gatehouse</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>{{.Style}}</style>
