@@ -467,6 +467,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		writeCSS(w, mobileCSS)
 		return
 	}
+	if path == "/favicon.svg" || path == "/favicon.ico" {
+		writeSVG(w, faviconSVG)
+		return
+	}
 
 	// Login and logout are the only unauthenticated remote routes. Loopback
 	// bypasses authentication entirely, so /login from loopback is a no-op
@@ -559,6 +563,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if rest, ok := strings.CutPrefix(path, "/r/"); ok {
+			if id, ok := strings.CutSuffix(rest, "/retrieve"); ok && id != "" && !strings.Contains(id, "/") {
+				s.handleRetrieve(w, r, id)
+				return
+			}
 			if id, ok := strings.CutSuffix(rest, "/confirm/begin"); ok && id != "" && !strings.Contains(id, "/") {
 				s.handleConfirmBegin(w, r, id)
 				return
@@ -621,6 +629,38 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) findView(id string) (core.Request, bool) {
 	return findView(s.store.Views(), id)
+}
+
+func (s *Server) handleRetrieve(w http.ResponseWriter, r *http.Request, id string) {
+	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	if err := r.ParseForm(); err != nil {
+		s.renderRefused(w, r)
+		return
+	}
+	if !s.csrfValid(r.PostForm.Get("csrf")) {
+		s.renderRefused(w, r)
+		return
+	}
+	req, found := s.findView(id)
+	if !found {
+		s.renderNotFound(w, r)
+		return
+	}
+	dest := "/r/" + req.ID
+	if back := r.PostForm.Get("back"); back == "/m" || strings.HasPrefix(back, "/m/") {
+		dest = back
+	}
+	index, err := strconv.Atoi(r.PostForm.Get("step"))
+	if err != nil || index < 0 {
+		redirect(w, dest, "refused: bad step")
+		return
+	}
+	ok, msg := s.store.ApproveRetrieval(req.ID, index, s.cfg.User)
+	if !ok {
+		redirect(w, dest, "refused: "+msg)
+		return
+	}
+	redirect(w, dest, "agent retrieval approved for step "+strconv.Itoa(index+1))
 }
 
 func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string) {
@@ -779,6 +819,16 @@ func writeJS(w http.ResponseWriter, body []byte) {
 	h.Set("Content-Security-Policy", "default-src 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+func writeSVG(w http.ResponseWriter, body []byte) {
+	h := w.Header()
+	h.Set("Content-Type", "image/svg+xml")
+	h.Set("Content-Security-Policy", "default-src 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "public, max-age=86400")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

@@ -79,6 +79,9 @@ func loginRemoteSession(t *testing.T, ts *testServer, password string) string {
 	if csrfCookie.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("login CSRF SameSite = %v, want Lax", csrfCookie.SameSite)
 	}
+	if want := int(sessionTTL.Seconds()); csrfCookie.MaxAge != want {
+		t.Fatalf("login CSRF MaxAge = %d, want %d (the login form should outlive a long passphrase hunt)", csrfCookie.MaxAge, want)
+	}
 
 	form := url.Values{"csrf": {csrf}, "next": {"/"}, "passphrase": {password}}
 	post := remoteRequest(ts, http.MethodPost, "/login", strings.NewReader(form.Encode()))

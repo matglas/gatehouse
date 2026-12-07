@@ -56,7 +56,7 @@ executor performs exactly that action once.
 | Capability | Owner | How gatehouse uses it |
 |---|---|---|
 | Capability scoping / sandbox | nono | Executes only `nono run` with explicit grants |
-| One-shot grants | nono `--allow`, `--read`, `--allow-unix-socket`, `--allow-domain` | Rendered into the frozen invocation |
+| One-shot grants | nono `--allow`/`--read`/`--allow-file`/`--read-file`/`--allow-unix-socket`/`--allow-domain` | Rendered into the frozen invocation |
 | Verified execution audit | `nono audit list/show/verify`, `nono logs` | Referenced by session id, not duplicated |
 | Durable policy change | `nono profile-drafts` + `nono profile promote` | "Draft profile change" verb |
 | Session/agent topology | herdr socket API (`snapshot`, `agent read`, `notification`) | Provenance, links, (later) notifications |
@@ -156,6 +156,10 @@ store.
    - **Info only** — close, execute nothing, record the decision.
    - **Needs info** — send a question back, keep the item open.
    - **Deny** — close with a note.
+   - **Approve agent retrieval** (per step, once output exists) — disclose that
+     step's bounded output to the agent. A failed step always qualifies; a
+     successful step only when its runbook set `retrieve_output: true`. This is
+     click-only, like the non-executing responses: it runs nothing.
 
    The seven responses and their differences are described in
    [RESPONSES.md](RESPONSES.md).
@@ -241,8 +245,12 @@ a diff and must be re-approved against the new state.
 ### 8.2 Step (`StepSpec`)
 
 `index`, `name`, `argv: string[]`, `shell`, `cwd`, `env`, `timeout_s`,
-`grant {read[], write[], network[], sockets[]}`, `checkpoint`, `expect {exit,
-stdout_contains}`, `inputs[]`.
+`grant {read[], read_files[], allow_files[], write[], write_files[],
+network[], sockets[]}`, `checkpoint`, `retrieve_output`, `expect {exit,
+stdout_contains}`, `inputs[]`. `read`/`write` are directories; `read_files`,
+`allow_files`, and `write_files` are single files and render to nono's file
+flags. `retrieve_output: true` asks the human to share that step's output with
+the agent; it is a request, not a grant.
 
 ### 8.3 Decision (`decisions/GH-####-<nonce>.json`)
 
@@ -255,7 +263,8 @@ stdout_contains}`, `inputs[]`.
 
 `id`, `state`, `updated`, `decision` (summary), `nonoSession`, `currentStep`,
 `pausedFrom`, `invocationSha`, `error`, `drift`, `steps[{index, state, exit, ms,
-tail, output}]`.
+tail, output, retrieval?}]`. `retrieval` records the human approval to share
+that step's output with the agent.
 
 ### 8.5 Journal (`journal.jsonl`)
 

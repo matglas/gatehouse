@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -271,7 +272,9 @@ func TestRenderAndExecutionName(t *testing.T) {
 		"steps": []any{map[string]any{
 			"name": "x", "run": []any{"/bin/echo", "hi"},
 			"grant": map[string]any{
-				"read": []any{"/a"}, "write": []any{"/b"},
+				"read": []any{"/a"}, "read_files": []any{"/rf"},
+				"allow_files": []any{"/af"},
+				"write":       []any{"/b"}, "write_files": []any{"/wf"},
 				"sockets": []any{"/s"}, "network": []any{"example.com"},
 			},
 		}},
@@ -280,7 +283,8 @@ func TestRenderAndExecutionName(t *testing.T) {
 	got := RenderStep(norm.Steps[0], ModeSandboxed, "prof", true, "name0")
 	want := []string{
 		"nono", "run", "--profile", "prof",
-		"--read", "/a", "--write", "/b",
+		"--read", "/a", "--read-file", "/rf", "--allow-file", "/af",
+		"--write", "/b", "--write-file", "/wf",
 		"--allow-unix-socket", "/s", "--allow-domain", "example.com",
 		"--name", "name0", "--", "/bin/echo", "hi",
 	}
@@ -298,8 +302,92 @@ func TestRenderAndExecutionName(t *testing.T) {
 		t.Fatalf("non-narrowed RenderStep = %v", narrowedOff)
 	}
 
+	summary := Summarize(norm.Steps, "/tmp")
+	wantRead := map[string]bool{"/a": true, "/rf": true, "/af": true}
+	for _, p := range summary.Union.FSRead {
+		delete(wantRead, p)
+	}
+	if len(wantRead) != 0 {
+		t.Fatalf("FSRead = %v, missing %v", summary.Union.FSRead, wantRead)
+	}
+	wantWrite := map[string]bool{"/b": true, "/wf": true, "/af": true}
+	for _, p := range summary.Union.FSWrite {
+		delete(wantWrite, p)
+	}
+	if len(wantWrite) != 0 {
+		t.Fatalf("FSWrite = %v, missing %v", summary.Union.FSWrite, wantWrite)
+	}
+	if !summary.Risk.WriteOutside {
+		t.Fatal("a file write outside the cwd must set WriteOutside")
+	}
+
 	if got := ExecutionName("GH-42", 3); got != "gatehouse-GH-42-3" {
 		t.Fatalf("ExecutionName = %s", got)
+	}
+}
+
+func TestNormalizeRejectsFileAndDirectoryGrantMixups(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "go.sum")
+	if err := os.WriteFile(file, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc := func(grant map[string]any) string {
+		return jsonDoc(t, map[string]any{
+			"cwd": dir,
+			"steps": []any{map[string]any{
+				"name": "x", "run": []any{"/bin/echo", "hi"}, "grant": grant,
+			}},
+		})
+	}
+	parseOK := func(text string) RunbookDoc {
+		t.Helper()
+		d, err := ParseDoc(text)
+		if err != nil {
+			t.Fatalf("ParseDoc: %v", err)
+		}
+		return d
+	}
+
+	for _, tc := range []struct {
+		name  string
+		grant map[string]any
+		hint  string
+	}{
+		{"file on read", map[string]any{"read": []any{file}}, "grant.read_files"},
+		{"file on write", map[string]any{"write": []any{file}}, "grant.write_files"},
+		{"dir on read_files", map[string]any{"read_files": []any{dir}}, "grant.read"},
+		{"dir on write_files", map[string]any{"write_files": []any{dir}}, "grant.write"},
+		{"dir on allow_files", map[string]any{"allow_files": []any{dir}}, "grant.read and grant.write"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := mustInvalid(t, doc(tc.grant), dir, "p")
+			if !strings.Contains(err.Error(), tc.hint) {
+				t.Fatalf("error = %v, want a hint about %s", err, tc.hint)
+			}
+		})
+	}
+
+	if _, err := Normalize(parseOK(doc(map[string]any{"read_files": []any{file}})), dir, "p"); err != nil {
+		t.Fatalf("file on read_files: %v", err)
+	}
+	if _, err := Normalize(parseOK(doc(map[string]any{"read": []any{dir}})), dir, "p"); err != nil {
+		t.Fatalf("dir on read: %v", err)
+	}
+}
+
+func TestRetrieveOutputFlag(t *testing.T) {
+	asked := mustParseNormalize(t, jsonDoc(t, map[string]any{
+		"steps": []any{map[string]any{
+			"name": "x", "run": []any{"/bin/echo", "hi"}, "retrieve_output": true,
+		}},
+	}), "/tmp", "p")
+	if !asked.Steps[0].RetrieveOutput {
+		t.Fatal("retrieve_output was not parsed")
+	}
+	plain := mustParseNormalize(t, jsonDoc(t, nil), "/tmp", "p")
+	if plain.Steps[0].RetrieveOutput {
+		t.Fatal("retrieval must default to off")
 	}
 }
 

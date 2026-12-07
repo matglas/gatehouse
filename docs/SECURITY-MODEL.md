@@ -117,6 +117,14 @@ root.
 another session's requests or see the journal. Request creation is rate-limited
 per session, and the inbox has a fixed cap.
 
+Step output is withheld by default. The `status` reply carries a step's bounded
+4 KiB tail only after the human clicks **Approve agent retrieval** for that
+step — always available for a failed step, and for a successful step only when
+its runbook set `retrieve_output`. Each approval is stored in
+`status/GH-####.json` (`steps[].retrieval`) and journaled as
+`retrieval.approved`. The full output stays in `outputs/GH-####/NN.log` under the
+state root and never crosses to the agent.
+
 ### Loopback
 
 Loopback (`localhost`, `127.0.0.1`, `::1`) is unauthenticated. The trust boundary

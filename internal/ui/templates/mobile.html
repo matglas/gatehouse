@@ -8,6 +8,7 @@
 <meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
 {{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .AnyRunning}}<meta http-equiv="refresh" content="5">{{end}}
 <title>{{.Title}} · gatehouse</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>{{.Style}}</style>
 </head>
 <body class="m-body{{if .Framed}} framed{{end}}">
@@ -82,7 +83,7 @@
     <div class="m-empty-cmd"><code>gatehouse request runbook.yaml</code><span>file one from an agent session</span></div>
   </div>
 </div>{{else}}
-<div class="m-empty">Nothing in this filter. <a href="/m">Show all</a>.</div>{{end}}{{end}}
+<div class="m-empty">Nothing in this filter. <a href="/m?f=all">Show all</a>.</div>{{end}}{{end}}
 
 {{define "mobile_detail.html"}}{{template "m_head" .}}{{with .Request}}
 <header class="m-top m-top-detail">
@@ -128,7 +129,16 @@
           {{range $s.Grant.Sockets}}<span class="g g-sock">+{{.}}</span>{{end}}
         </div>
         {{if $s.Note}}<div class="m-step-note">{{$s.Note}}</div>{{end}}
+        {{if $s.RetrieveRequested}}<div class="m-step-note">requests agent retrieval</div>{{end}}
         {{with $s.Result}}{{if .Tail}}<pre class="m-out">{{.Tail}}</pre>{{end}}{{end}}
+        {{if $s.RetrieveEligible}}
+        <form method="post" action="/r/{{$.Request.ID}}/retrieve" class="m-retrieve">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="step" value="{{$s.Index}}">
+          <input type="hidden" name="back" value="/m/r/{{$.Request.ID}}">
+          <button class="m-btn share" type="submit">Approve agent retrieval</button>
+        </form>
+        {{else if $s.RetrieveApproved}}<p class="m-fine">agent retrieval approved</p>{{end}}
       </li>
       {{if $s.Checkpoint}}<li class="m-cp"><span>◆</span> pauses after this step — remaining steps need a new response</li>{{end}}{{end}}
     </ol>

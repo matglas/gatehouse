@@ -777,9 +777,24 @@ func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
 			break
 		}
 	}
+	requested := make(map[int]bool, len(record.Steps))
+	for _, sp := range record.Steps {
+		requested[sp.Index] = sp.RetrieveOutput
+	}
 	steps := make([]PublicStep, len(status.Steps))
 	for i, st := range status.Steps {
-		steps[i] = PublicStep{Index: st.Index, State: st.State, Exit: st.Exit}
+		approved := st.Retrieval != nil
+		steps[i] = PublicStep{
+			Index:             st.Index,
+			State:             st.State,
+			Exit:              st.Exit,
+			RetrieveRequested: requested[st.Index],
+			RetrieveApproved:  approved,
+		}
+		// Output crosses to the agent only after the human's approval.
+		if approved {
+			steps[i].Tail = st.Tail
+		}
 	}
 	ps := &PublicStatus{
 		ID:         id,
@@ -794,6 +809,60 @@ func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
 		ps.Drift = status.Drift.Summary
 	}
 	return ps, true
+}
+
+// ApproveRetrieval lets the agent read one step's retained output. Only the UI
+// calls this: an agent may ask through the runbook, but never approve. A failed
+// step is always eligible (its output is diagnostic); a successful step only
+// when its frozen runbook set retrieve_output. Repeating an approval is a no-op.
+func (s *Store) ApproveRetrieval(id string, index int, actor string) (bool, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	record := s.requestLocked(id)
+	status := s.statusLocked(id)
+	if record == nil || status == nil {
+		return false, "no such request"
+	}
+	var step *StepSpec
+	for i := range record.Steps {
+		if record.Steps[i].Index == index {
+			step = &record.Steps[i]
+			break
+		}
+	}
+	if step == nil {
+		return false, "no such step"
+	}
+	var result *StepResult
+	for i := range status.Steps {
+		if status.Steps[i].Index == index {
+			result = &status.Steps[i]
+			break
+		}
+	}
+	if result == nil || (result.State != StepOK && result.State != StepFailed) {
+		return false, "the step has no finished output yet"
+	}
+	if result.Retrieval != nil {
+		return true, ""
+	}
+	if result.State != StepFailed && !step.RetrieveOutput {
+		return false, "this step's runbook did not request agent retrieval"
+	}
+	result.Retrieval = &Retrieval{ApprovedBy: actor, ApprovedAt: nowMs()}
+	status.Updated = nowMs()
+	if err := writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status); err != nil {
+		return false, err.Error()
+	}
+	_, _ = AppendJournal(JournalEntry{
+		Type:    "retrieval.approved",
+		Actor:   "human:" + actor,
+		Subject: id,
+		Mode:    record.Mode,
+		Payload: map[string]any{"step": index, "approver": actor},
+	}, s.p.Journal)
+	return true, ""
 }
 
 // AddAgentMessage appends a trimmed agent message to the request thread.
@@ -983,9 +1052,13 @@ func (s *Store) viewLocked(record RequestRecord) Request {
 		if result != nil {
 			state = result.State
 		}
-		fs := make([]string, 0, len(sp.Grant.Read)+len(sp.Grant.Write))
+		fs := make([]string, 0, len(sp.Grant.Read)+len(sp.Grant.ReadFiles)+
+			len(sp.Grant.AllowFiles)+len(sp.Grant.Write)+len(sp.Grant.WriteFiles))
 		fs = append(fs, sp.Grant.Read...)
+		fs = append(fs, sp.Grant.ReadFiles...)
+		fs = append(fs, sp.Grant.AllowFiles...)
 		fs = append(fs, sp.Grant.Write...)
+		fs = append(fs, sp.Grant.WriteFiles...)
 		note := ""
 		if sp.Shell {
 			note = "shell step · flagged dangerous"
@@ -998,17 +1071,31 @@ func (s *Store) viewLocked(record RequestRecord) Request {
 			}
 			resultView = &StepResultView{Code: *result.Exit, Ms: ms, Tail: result.Tail}
 		}
-		stepViews[i] = StepView{
-			Title:      sp.Name,
-			Argv:       sp.Argv,
-			Cwd:        sp.Cwd,
-			Timeout:    sp.TimeoutS,
-			Grant:      Grant{FS: fs, Net: sp.Grant.Network, Sockets: sp.Grant.Sockets},
-			Checkpoint: sp.Checkpoint,
-			Note:       note,
-			State:      state,
-			Result:     resultView,
+		retrieveApproved := result != nil && result.Retrieval != nil
+		// A failed step is always eligible: its output is diagnostic. A
+		// successful step is eligible only when the runbook asked for it.
+		retrieveEligible := !retrieveApproved && result != nil &&
+			(result.State == StepFailed || (result.State == StepOK && sp.RetrieveOutput))
+		stepView := StepView{
+			Index:             sp.Index,
+			Title:             sp.Name,
+			Argv:              sp.Argv,
+			Cwd:               sp.Cwd,
+			Timeout:           sp.TimeoutS,
+			Grant:             Grant{FS: fs, Net: sp.Grant.Network, Sockets: sp.Grant.Sockets},
+			Checkpoint:        sp.Checkpoint,
+			Note:              note,
+			State:             state,
+			Result:            resultView,
+			RetrieveRequested: sp.RetrieveOutput,
+			RetrieveApproved:  retrieveApproved,
+			RetrieveEligible:  retrieveEligible,
 		}
+		if retrieveApproved {
+			stepView.RetrievedBy = result.Retrieval.ApprovedBy
+			stepView.RetrievedAt = result.Retrieval.ApprovedAt
+		}
+		stepViews[i] = stepView
 	}
 
 	view := Request{

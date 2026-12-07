@@ -218,6 +218,10 @@ a { color: var(--blue); text-decoration: none; }
 .m-btn.primary:active { background: #223329; }
 .m-btn.icon { width: 48px; padding: 0; font-size: 15px; letter-spacing: 0.08em; color: var(--muted); }
 .m-btn.ghost { background: transparent; color: var(--muted); font-weight: 500; }
+.m-btn.share { background: #14202c; border-color: #2b4459; color: #a9cdee; }
+.m-btn.share:active { background: #182838; }
+.m-retrieve { margin-top: 10px; }
+.m-retrieve .m-btn { width: auto; height: 40px; font-size: 13px; padding: 0 14px; }
 
 .m-more { position: relative; }
 .m-more summary { list-style: none; }

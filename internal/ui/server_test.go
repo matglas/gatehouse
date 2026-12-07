@@ -784,6 +784,44 @@ func TestPagesRender(t *testing.T) {
 	}
 }
 
+func TestFaviconServed(t *testing.T) {
+	ts := newTestServer(t)
+
+	status, body, header := ts.get(t, "/favicon.svg")
+	if status != http.StatusOK {
+		t.Fatalf("GET /favicon.svg = %d", status)
+	}
+	if ct := header.Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+		t.Fatalf("favicon Content-Type = %q", ct)
+	}
+	if !strings.Contains(body, "<svg") {
+		t.Fatalf("favicon body missing <svg: %q", body)
+	}
+
+	for _, path := range []string{"/", "/m"} {
+		status, html, _ := ts.get(t, path)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d", path, status)
+		}
+		if !strings.Contains(html, `rel="icon"`) || !strings.Contains(html, "/favicon.svg") {
+			t.Fatalf("%s HTML missing favicon link", path)
+		}
+	}
+
+	// Remote unauthenticated clients must reach the icon for the login page.
+	prod := newProdTestServer(t)
+	status, svg, header := remoteGet(t, prod, "/favicon.ico", "")
+	if status != http.StatusOK {
+		t.Fatalf("remote GET /favicon.ico = %d", status)
+	}
+	if ct := header.Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+		t.Fatalf("remote favicon Content-Type = %q", ct)
+	}
+	if !strings.Contains(svg, "<svg") {
+		t.Fatal("remote favicon body missing <svg")
+	}
+}
+
 func TestInboxAutoRefreshesForNewRequests(t *testing.T) {
 	ts := newTestServer(t)
 	// Nothing is running yet; a request is merely waiting for a decision.
@@ -797,6 +835,115 @@ func TestInboxAutoRefreshesForNewRequests(t *testing.T) {
 		if !strings.Contains(html, `http-equiv="refresh" content="5"`) {
 			t.Fatalf("GET %s does not auto-refresh:\n%s", path, html)
 		}
+	}
+}
+
+func TestInboxDefaultsToNeedsYou(t *testing.T) {
+	ts := newTestServer(t)
+	waiting := ts.create(t, "ses-waiting", nil)
+	finished := ts.create(t, "ses-finished", nil)
+
+	st := *ts.store.Status(finished.ID)
+	st.State = core.StateSucceeded
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"/", "/m"} {
+		_, html, _ := ts.get(t, path)
+		if !strings.Contains(html, waiting.ID) {
+			t.Fatalf("GET %s hides the needs-you request", path)
+		}
+		if strings.Contains(html, finished.ID) {
+			t.Fatalf("GET %s shows a finished request by default", path)
+		}
+	}
+
+	status, html, _ := ts.get(t, "/?f=all")
+	if status != http.StatusOK || !strings.Contains(html, finished.ID) {
+		t.Fatalf("GET /?f=all does not show every request")
+	}
+}
+
+func TestApproveAgentRetrieval(t *testing.T) {
+	ts := newTestServer(t)
+	created := ts.create(t, "ses-retrieve", map[string]any{
+		"steps": []any{map[string]any{
+			"name": "ask", "run": []string{"/bin/echo", "hi"}, "timeout": "10s",
+			"retrieve_output": true,
+		}},
+	})
+	st := *ts.store.Status(created.ID)
+	exit := 0
+	st.Steps = []core.StepResult{{Index: 0, State: core.StepOK, Exit: &exit, Tail: "hello from the step"}}
+	st.State = core.StateSucceeded
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+
+	_, html, _ := ts.get(t, "/r/"+created.ID)
+	if !strings.Contains(html, "Approve agent retrieval") {
+		t.Fatal("desktop detail has no retrieval button")
+	}
+	_, mobileHTML, _ := ts.get(t, "/m/r/"+created.ID)
+	if !strings.Contains(mobileHTML, "Approve agent retrieval") {
+		t.Fatal("mobile detail has no retrieval button")
+	}
+
+	token := csrfFrom(t, html)
+	res, _ := ts.postForm(t, "/r/"+created.ID+"/retrieve", url.Values{
+		"csrf": {token},
+		"step": {"0"},
+	})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("retrieve status = %d", res.StatusCode)
+	}
+
+	ps, ok := ts.store.PublicStatus(created.ID, ts.store.IssueToken("ses-retrieve"))
+	if !ok || len(ps.Steps) != 1 {
+		t.Fatalf("public status = %+v", ps)
+	}
+	if ps.Steps[0].Tail != "hello from the step" || !ps.Steps[0].RetrieveApproved {
+		t.Fatalf("agent did not get the approved tail: %+v", ps.Steps[0])
+	}
+
+	_, html, _ = ts.get(t, "/r/"+created.ID)
+	if strings.Contains(html, "Approve agent retrieval") {
+		t.Fatal("retrieval button still shown after approval")
+	}
+	if !strings.Contains(html, "agent retrieval approved") {
+		t.Fatal("approval state is not shown")
+	}
+}
+
+func TestRetrievalButtonFollowsPolicy(t *testing.T) {
+	ts := newTestServer(t)
+	// Successful step, no runbook request: no button.
+	ordinary := ts.create(t, "ses-ordinary", nil)
+	st := *ts.store.Status(ordinary.ID)
+	exit := 0
+	st.Steps = []core.StepResult{{Index: 0, State: core.StepOK, Exit: &exit, Tail: "secret"}}
+	st.State = core.StateSucceeded
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	_, html, _ := ts.get(t, "/r/"+ordinary.ID)
+	if strings.Contains(html, "Approve agent retrieval") {
+		t.Fatal("successful unrequested step offered retrieval")
+	}
+
+	// Failed step, no runbook request: the button is available.
+	failed := ts.create(t, "ses-failed", nil)
+	st = *ts.store.Status(failed.ID)
+	exit1 := 1
+	st.Steps = []core.StepResult{{Index: 0, State: core.StepFailed, Exit: &exit1, Tail: "boom"}}
+	st.State = core.StateFailed
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	_, html, _ = ts.get(t, "/r/"+failed.ID)
+	if !strings.Contains(html, "Approve agent retrieval") {
+		t.Fatal("failed step did not offer retrieval")
 	}
 }
 

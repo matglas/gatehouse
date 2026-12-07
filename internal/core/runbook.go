@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -204,8 +205,35 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 		if err != nil {
 			return nil, err
 		}
+		readFiles, err := expandPaths(grantMap["read_files"], "grant.read_files", cwd)
+		if err != nil {
+			return nil, err
+		}
+		allowFiles, err := expandPaths(grantMap["allow_files"], "grant.allow_files", cwd)
+		if err != nil {
+			return nil, err
+		}
 		write, err := expandPaths(grantMap["write"], "grant.write", cwd)
 		if err != nil {
+			return nil, err
+		}
+		writeFiles, err := expandPaths(grantMap["write_files"], "grant.write_files", cwd)
+		if err != nil {
+			return nil, err
+		}
+		if err := requireDirGrants(read, "grant.read", "grant.read_files"); err != nil {
+			return nil, err
+		}
+		if err := requireDirGrants(write, "grant.write", "grant.write_files"); err != nil {
+			return nil, err
+		}
+		if err := requireFileGrants(readFiles, "grant.read_files", "grant.read"); err != nil {
+			return nil, err
+		}
+		if err := requireFileGrants(writeFiles, "grant.write_files", "grant.write"); err != nil {
+			return nil, err
+		}
+		if err := requireFileGrants(allowFiles, "grant.allow_files", "grant.read and grant.write"); err != nil {
 			return nil, err
 		}
 		network, err := stringList(grantMap["network"])
@@ -249,17 +277,18 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 		}
 
 		steps = append(steps, StepSpec{
-			Index:      i,
-			Name:       name,
-			Argv:       argv,
-			Shell:      truthy(m["shell"]),
-			Cwd:        stepCwd,
-			TimeoutS:   timeout,
-			Env:        env,
-			Grant:      GrantSpec{Read: read, Write: write, Network: network, Sockets: sockets},
-			Checkpoint: truthy(m["checkpoint"]),
-			Expect:     parseExpect(m["expect"]),
-			Inputs:     inputs,
+			Index:          i,
+			Name:           name,
+			Argv:           argv,
+			Shell:          truthy(m["shell"]),
+			Cwd:            stepCwd,
+			TimeoutS:       timeout,
+			Env:            env,
+			Grant:          GrantSpec{Read: read, ReadFiles: readFiles, AllowFiles: allowFiles, Write: write, WriteFiles: writeFiles, Network: network, Sockets: sockets},
+			Checkpoint:     truthy(m["checkpoint"]),
+			RetrieveOutput: truthy(m["retrieve_output"]),
+			Expect:         parseExpect(m["expect"]),
+			Inputs:         inputs,
 		})
 	}
 
@@ -381,8 +410,12 @@ func Summarize(steps []StepSpec, cwd string) Summary {
 	domains := make([]string, 0)
 	creds := make([]string, 0)
 
-	fsRead = dedupe(concatStepGrants(steps, func(s StepSpec) []string { return s.Grant.Read }))
-	fsWrite = dedupe(concatStepGrants(steps, func(s StepSpec) []string { return s.Grant.Write }))
+	fsRead = dedupe(concatStepGrants(steps, func(s StepSpec) []string {
+		return concatLists(s.Grant.Read, s.Grant.ReadFiles, s.Grant.AllowFiles)
+	}))
+	fsWrite = dedupe(concatStepGrants(steps, func(s StepSpec) []string {
+		return concatLists(s.Grant.Write, s.Grant.WriteFiles, s.Grant.AllowFiles)
+	}))
 	sockets = dedupe(concatStepGrants(steps, func(s StepSpec) []string { return s.Grant.Sockets }))
 	domains = dedupe(concatStepGrants(steps, func(s StepSpec) []string { return s.Grant.Network }))
 	all = append(all, fsRead...)
@@ -435,10 +468,50 @@ func Summarize(steps []StepSpec, cwd string) Summary {
 	}
 }
 
+// requireDirGrants rejects an existing non-directory passed to a directory
+// grant. nono would otherwise refuse it only when the approved step runs, so a
+// runbook could be approved and then fail on its first step.
+func requireDirGrants(paths []string, what, hint string) error {
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		return invalidf("%s is a directory grant, but %s is not a directory; use %s for a single file", what, p, hint)
+	}
+	return nil
+}
+
+// requireFileGrants is the mirror of requireDirGrants for the *_files keys.
+func requireFileGrants(paths []string, what, hint string) error {
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		return invalidf("%s is a file grant, but %s is a directory; use %s for a directory", what, p, hint)
+	}
+	return nil
+}
+
 func concatStepGrants(steps []StepSpec, pick func(StepSpec) []string) []string {
 	out := make([]string, 0)
 	for _, s := range steps {
 		out = append(out, pick(s)...)
+	}
+	return out
+}
+
+// concatLists copies its inputs into one slice. The grant lists are frozen
+// parts of a StepSpec, so never append into them directly.
+func concatLists(parts ...[]string) []string {
+	n := 0
+	for _, p := range parts {
+		n += len(p)
+	}
+	out := make([]string, 0, n)
+	for _, p := range parts {
+		out = append(out, p...)
 	}
 	return out
 }
@@ -483,8 +556,17 @@ func RenderStep(step StepSpec, mode ExecMode, profile string, narrowed bool, nam
 		for _, p := range step.Grant.Read {
 			out = append(out, "--read", p)
 		}
+		for _, p := range step.Grant.ReadFiles {
+			out = append(out, "--read-file", p)
+		}
+		for _, p := range step.Grant.AllowFiles {
+			out = append(out, "--allow-file", p)
+		}
 		for _, p := range step.Grant.Write {
 			out = append(out, "--write", p)
+		}
+		for _, p := range step.Grant.WriteFiles {
+			out = append(out, "--write-file", p)
 		}
 		for _, s := range step.Grant.Sockets {
 			out = append(out, "--allow-unix-socket", s)

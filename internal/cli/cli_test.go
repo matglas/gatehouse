@@ -386,6 +386,43 @@ func TestStatusJSON(t *testing.T) {
 	}
 }
 
+func TestStatusPrintsStepTail(t *testing.T) {
+	setupUI(t, simpleHandler(map[string]map[string]any{
+		"status": {
+			"ok": true, "id": "GH-1001", "state": "succeeded",
+			"steps": []map[string]any{
+				{"index": 0, "state": "ok", "exit": 0, "tail": "hello\nworld"},
+				{"index": 1, "state": "pending"},
+			},
+		},
+	}))
+	code, out, errOut := runCLI(t, "status", "GH-1001")
+	if code != core.ExitOK {
+		t.Fatalf("code = %d, stderr = %q", code, errOut)
+	}
+	want := "GH-1001 succeeded\nstep 1 ok · exit 0\n  hello\n  world\nstep 2 pending\n"
+	if out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+}
+
+func TestStatusWithheldOutput(t *testing.T) {
+	setupUI(t, simpleHandler(map[string]map[string]any{
+		"status": {"ok": true, "id": "GH-1001", "state": "failed",
+			"steps": []map[string]any{
+				{"index": 0, "state": "failed", "exit": 1, "retrieveRequested": true},
+			}},
+	}))
+	code, out, errOut := runCLI(t, "status", "GH-1001")
+	if code != core.ExitFailed {
+		t.Fatalf("code = %d, stderr = %q", code, errOut)
+	}
+	want := "GH-1001 failed\nstep 1 failed · exit 1\n  output withheld · the human can approve agent retrieval in the UI\n"
+	if out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+}
+
 func TestStatusServerError(t *testing.T) {
 	setupUI(t, simpleHandler(map[string]map[string]any{
 		"status": {"ok": false, "error": "not yours", "code": core.ExitNotPermitted},

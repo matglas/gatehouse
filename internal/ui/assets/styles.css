@@ -83,6 +83,14 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .env b { color: var(--muted); font-weight: 500; }
 .env .sep { color: #303844; }
 .env-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(69, 192, 138, 0.7); }
+.temper { display: inline-flex; align-items: center; gap: 6px; font: 11.5px var(--mono); color: var(--muted); }
+.temper:hover { text-decoration: none; }
+.temper .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.temper b { font-weight: 500; }
+.temper.ok { color: #8fd6b2; }
+.temper.bad { color: #f2949a; }
+.temper.idle { color: var(--dim); }
+.temper-seq { color: var(--dim); }
 
 .flash {
   padding: 10px 28px;
@@ -263,6 +271,9 @@ main { width: 100%; max-width: 1220px; margin: 0 auto; padding: 26px 28px 60px; 
   background: #0b0e13; border: 1px solid var(--line);
   font: 11.5px var(--mono); color: #9fb0a7; white-space: pre-wrap;
 }
+.retrieve { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.retrieve .btn { width: auto; }
+.retrieve .fine { margin: 0; }
 
 .checkpoint {
   margin: 4px 0 4px 50px; padding: 7px 11px;
@@ -294,6 +305,8 @@ main { width: 100%; max-width: 1220px; margin: 0 auto; padding: 26px 28px 60px; 
 .btn.danger { border-color: #4a2b31; color: #f0a6ab; }
 .btn.ghost { background: transparent; color: var(--muted); }
 .btn.ghost:hover { color: var(--text); }
+.btn.share { background: #14202c; border-color: #2b4459; color: #a9cdee; }
+.btn.share:hover { background: #182838; border-color: #3a5a78; }
 .btn-row { display: flex; gap: 7px; }
 .btn-row .btn { width: auto; flex: 1; text-align: center; padding: 7px 8px; font-size: 11.5px; }
 textarea {

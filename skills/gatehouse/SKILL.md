@@ -5,7 +5,9 @@ description: |
   and must request human-approved elevation through gatehouse. Trigger on nono
   denials, requests to "ask for elevation", run operations outside nono, or
   filing/checking a gatehouse runbook. The agent may file/read requests but must
-  never approve them.
+  never approve them. Collaborates with the nono skills (`nono-sandbox` to
+  diagnose a denial, `my-nono` to fix the profile) when the right mitigation is
+  a profile change rather than an elevation request.
 ---
 
 # gatehouse — request human-approved elevation
@@ -49,7 +51,9 @@ bytes. You may file and read requests; you never decide.
 **4. Write a `gatehouse: 1` runbook.** JSON or YAML. Required: `summary`,
 `mode`, `steps`. Optional: `rationale`, `cwd`, `ttl`, `profile`,
 `preconditions`; per step: `cwd`, `timeout`, `env`, `grant`, `checkpoint`,
-`inputs`, `expect`.
+`retrieve_output`, `inputs`, `expect`. In `grant`, `read`/`write` take
+directories; use `read_files`/`allow_files`/`write_files` for a single file,
+because nono rejects a file path on the directory flags.
 
 Sandboxed example:
 
@@ -65,7 +69,7 @@ steps:
   - name: Inspect the lockfile
     run: ["/bin/cat", "go.sum"]
     timeout: 30s
-    grant: {read: ["~/project/go.sum"]}
+    grant: {read_files: ["~/project/go.sum"]}
     expect: {exit: 0}
 ```
 
@@ -128,7 +132,14 @@ draft. Only the three run responses execute, and every one needs proof.
 - **cancel** only your own request: `gatehouse cancel GH-####`.
 
 **6. Read the result.** `gatehouse status GH-#### --json` has the state,
-per-step results, drift, error, and the human's note. Exit codes:
+per-step results (`state`, `exit`, and — only once approved — the bounded `tail`
+of what the step printed), drift, error, and the human's note. Output is
+withheld by default: set `retrieve_output: true` on every step whose successful
+output you need, then ask the human to click **Approve agent retrieval** on that
+step. A failed step is always eligible for that approval; a successful step is
+not without the flag. Until then `status` shows `retrieveRequested` and no
+`tail`. Never read `outputs/` from the state directory, and never claim output
+you were not given. Exit codes:
 
 - `0` succeeded · `10` denied/cancelled · `11` expired · `12` needs info ·
   `13` drifted (re-approval) · `14` pending (including `wait` timeout) · `20`
@@ -168,6 +179,12 @@ denial text into the rationale.
 - Least privilege: narrow grants, no shell unless unavoidable, and a
   `checkpoint` after the step that precedes an irreversible write or egress.
   A profile-only run omits step grants; it is not a broader fallback.
+- Never ask for or claim step output beyond the approved tail. Retrieval is a
+  human click ("Approve agent retrieval"); the `retrieve_output` flag only asks.
+- Never restart `serve` from a step, or via a submitted launchd job: the
+  kickstart kills the executor mid-step, and `launchctl submit` jobs are
+  keep-alive, so the restart becomes a loop. Hand the one-line restart to the
+  human, or use a command that has left `serve`'s process group.
 
 ## Troubleshooting
 

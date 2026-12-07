@@ -52,7 +52,18 @@
               {{if or $s.Grant.FS $s.Grant.Net $s.Grant.Sockets}}<span class="grants">{{range $s.Grant.FS}}<span class="g g-fs">+ {{.}}</span>{{end}}{{range $s.Grant.Net}}<span class="g g-net">+ {{.}}</span>{{end}}{{range $s.Grant.Sockets}}<span class="g g-sock">+ {{.}}</span>{{end}}</span>{{else}}<span class="g g-none">no extra grants</span>{{end}}
             </div>
             {{if $s.Note}}<div class="step-note">{{$s.Note}}</div>{{end}}
+            {{if $s.RetrieveRequested}}<div class="step-note">runbook requests agent retrieval of this step's output</div>{{end}}
             {{with $s.Result}}{{if .Tail}}<pre class="step-out">{{.Tail}}</pre>{{end}}{{end}}
+            {{if $s.RetrieveEligible}}
+            <form method="post" action="/r/{{$.Request.ID}}/retrieve" class="retrieve">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="step" value="{{$s.Index}}">
+              <button class="btn share" type="submit">Approve agent retrieval</button>
+              <span class="fine">share this step's output with {{$.Request.Agent}}</span>
+            </form>
+            {{else if $s.RetrieveApproved}}
+            <p class="fine">agent retrieval approved{{if $s.RetrievedBy}} by {{$s.RetrievedBy}}{{end}}</p>
+            {{end}}
           </div>
         </li>
         {{if $s.Checkpoint}}<li class="checkpoint"><span class="cp-mark">◆</span> pauses after this step — the remaining steps need a new response</li>{{end}}{{end}}

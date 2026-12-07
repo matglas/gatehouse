@@ -145,6 +145,13 @@ Temporarily stop it:
 launchctl bootout gui/$(id -u)/gatehouse
 ```
 
+Never restart the job from inside the job. A gatehouse step or a
+`launchctl submit` job that runs `launchctl kickstart -k gui/$(id -u)/gatehouse`
+kills the `serve` process (and the step executing it) before launchd can start
+the replacement, and submitted jobs are keep-alive, so the kickstart repeats in
+a loop. Run the restart from a terminal outside `serve`, or schedule it from a
+process that has left the job's process group.
+
 Start it again without reinstalling:
 
 ```sh

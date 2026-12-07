@@ -17,8 +17,12 @@ const (
 	sessionCookieName   = "gatehouse_session"
 	loginCSRFCookieName = "gatehouse_login_csrf"
 
-	sessionTTL      = 12 * time.Hour
-	loginCSRFTTL    = 10 * time.Minute
+	sessionTTL = 12 * time.Hour
+	// The login CSRF token is a double-submit check bound to this browser, not
+	// a credential: the passphrase still gates the login and is rate limited.
+	// Let it live as long as a session so a login page left open on a phone
+	// does not expire while the human goes to fetch the passphrase.
+	loginCSRFTTL    = sessionTTL
 	loginRateHits   = 5
 	loginRateWindow = 5 * time.Minute
 

@@ -22,6 +22,9 @@ var stylesCSS []byte
 //go:embed assets/mobile.css
 var mobileCSS []byte
 
+//go:embed assets/favicon.svg
+var faviconSVG []byte
+
 //go:embed assets/confirm.js
 var confirmJS []byte
 
@@ -92,8 +95,10 @@ type pageData struct {
 	Audit    []core.JournalEntry
 	// AuditHealth is the shallow journal verification shown on /audit.
 	AuditHealth core.VerifyReport
-	Framed      bool
-	Empty       bool
+	// Temper is the live hash-chain summary shown in the desktop top bar.
+	Temper temperStatus
+	Framed bool
+	Empty  bool
 
 	// Dev and passkey state drive the visible approval affordances.
 	Dev               bool
@@ -497,6 +502,7 @@ func (s *Server) basePage(r *http.Request, title, active, csp string) pageData {
 		SetupCodePath:     core.HomeShort(s.store.Paths().SetupCode),
 		TouchKeyPath:      core.HomeShort(s.store.Paths().TouchKey),
 		PassphrasePath:    core.HomeShort(s.store.Paths().Passphrase),
+		Temper:            s.temperStatus(),
 
 		TouchEnrollCommand:   s.helperCommand("gatehouse-touch", "enroll"),
 		PassphraseSetCommand: s.helperCommand("gatehouse-passphrase", "set"),
@@ -595,7 +601,7 @@ func writeHTML(w http.ResponseWriter, status int, csp string, body []byte) {
 
 func (s *Server) renderInbox(w http.ResponseWriter, r *http.Request, filter, flash string) {
 	if filter == "" {
-		filter = "all"
+		filter = "needs_you"
 	}
 	views := s.store.Views()
 	sortViews(views)
@@ -646,7 +652,7 @@ func (s *Server) renderMobileInbox(w http.ResponseWriter, r *http.Request, filte
 
 func (s *Server) renderMobileInboxStatus(w http.ResponseWriter, r *http.Request, filter string, framed bool, flash string, status int) {
 	if filter == "" {
-		filter = "all"
+		filter = "needs_you"
 	}
 	views := s.store.Views()
 	sortViews(views)

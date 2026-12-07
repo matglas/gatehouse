@@ -7,6 +7,7 @@
 <meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
 {{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .Running}}<meta http-equiv="refresh" content="5">{{end}}
 <title>{{.Title}} · gatehouse</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>{{.Style}}</style>
 </head>
 {{end}}
@@ -25,6 +26,8 @@
     {{if .LoggedIn}}<a class="nav" href="/logout">Log out</a>{{end}}
   </nav>
   <div class="env">
+    <a class="temper {{.Temper.Tone}}" href="/audit" title="{{.Temper.Detail}}" aria-label="{{.Temper.Detail}}"><span class="dot"></span><span>temper <b>{{.Temper.Label}}</b></span>{{if .Temper.Armed}}<span class="temper-seq mono">#{{.Temper.Seq}}</span>{{end}}</a>
+    <span class="sep">/</span>
     <span class="env-dot"></span>
     <span>nono <b>{{.Profile}}</b></span>
     <span class="sep">/</span>

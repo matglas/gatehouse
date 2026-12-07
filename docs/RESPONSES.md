@@ -29,6 +29,22 @@ Only the three execution approvals create a single-use decision record under
 `decisions/GH-####-<nonce>.json` and can be claimed by the executor. The other
 four write a status and a journal entry; they never produce a runnable decision.
 
+## Agent output retrieval
+
+Step output does not go to the agent by default. The UI shows each step's tail
+to the human; the agent's `status` carries it only after **Approve agent
+retrieval** is clicked for that step. It is not a decision verb: it executes
+nothing, writes no decision record, and can be repeated (a repeat is a no-op).
+
+- A **failed** step is always eligible — its output is diagnostic.
+- A **successful** step is eligible only when its frozen runbook set
+  `retrieve_output: true`.
+- A step with no finished result has no button.
+- Each approval is recorded as `steps[].retrieval` in the status file and
+  journaled as `retrieval.approved`.
+- The agent receives the same bounded 4 KiB tail the UI shows; the full output
+  stays in `outputs/GH-####/NN.log`.
+
 ## Execution approvals
 
 All three execution approvals share the same binding and lifecycle:
@@ -56,13 +72,15 @@ For each sandboxed step, the executor renders:
 
 ```text
 nono run --profile <profile> \
-  --read <grant> --write <grant> \
+  --read <dir> --read-file <file> --allow-file <file> \
+  --write <dir> --write-file <file> \
   --allow-unix-socket <grant> --allow-domain <grant> \
   --name gatehouse-GH-####-<step> -- <frozen argv>
 ```
 
-The exact flags come from that step's declared grants. This is the “step
-grants” part. It is not a delta-only execution and it does not remove the
+The exact flags come from that step's declared grants: `read`/`write` are
+directories, `read_files`/`allow_files`/`write_files` are single files (nono
+rejects a file on the directory flags). This is the “step grants” part. It is not a delta-only execution and it does not remove the
 profile's baseline: the profile still applies, and the per-step grants are added
 to the invocation. The profile sha is part of the precondition snapshot.
 
@@ -73,9 +91,9 @@ Use it when the runbook as reviewed is what you want to run.
 The secondary **Run · profile only** action. It also starts at the first step,
 but records `narrowed=false`.
 
-For sandboxed steps, the executor omits the per-step `--read`, `--write`,
-`--allow-unix-socket`, and `--allow-domain` flags. The step runs under the
-profile alone. This is **less access** than `approve-scoped` for the same
+For sandboxed steps, the executor omits the per-step `--read`, `--read-file`,
+`--allow-file`, `--write`, `--write-file`, `--allow-unix-socket`, and
+`--allow-domain` flags. The step runs under the profile alone. This is **less access** than `approve-scoped` for the same
 profile, not more: the profile + step grants run adds access on top of the
 profile.
 

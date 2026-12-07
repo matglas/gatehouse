@@ -37,8 +37,11 @@ The login page is no-JS and uses the same inline-CSS CSP as the rest of the UI.
   local, while the shared passphrase is what a remote session can re-enter.
 - Otherwise the page offers a passphrase form with a hidden `next` path and a
   login CSRF token.
-- Login CSRF is a short-lived random value in a `SameSite=Lax`, `HttpOnly`
-  cookie plus a hidden form field. The POST compares the two in constant time.
+- Login CSRF is a random value in a `SameSite=Lax`, `HttpOnly` cookie plus a
+  hidden form field. The POST compares the two in constant time. It lives as
+  long as a session (12 hours), so a login page left open on a phone does not
+  expire before the passphrase is entered; the passphrase check and its rate
+  limit are what gate the login.
 - A wrong passphrase returns the login page with `401` and `passphrase
   rejected`. A missing or mismatched CSRF token returns `403`.
 - Login attempts are rate limited to **5 per 5 minutes per source IP**. Further

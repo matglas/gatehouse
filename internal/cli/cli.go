@@ -390,6 +390,45 @@ func printStatus(w io.Writer, s map[string]any, asJSON bool) {
 	if note := valueText(s["note"]); note != "" {
 		fmt.Fprintf(w, "note from human: %s\n", note)
 	}
+	printSteps(w, s)
+}
+
+// printSteps renders the per-step state and the retained output tail, so an
+// approved request's output comes back over the socket instead of requiring
+// a filesystem grant on the state directory.
+func printSteps(w io.Writer, s map[string]any) {
+	steps, ok := s["steps"].([]any)
+	if !ok {
+		return
+	}
+	for _, raw := range steps {
+		st, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		index := 1
+		switch v := st["index"].(type) {
+		case float64:
+			index = int(v) + 1
+		case int:
+			index = v + 1
+		}
+		fmt.Fprintf(w, "step %d %s", index, replyText(st, "state"))
+		if exit, exists := st["exit"]; exists && exit != nil {
+			fmt.Fprintf(w, " · exit %s", valueText(exit))
+		}
+		fmt.Fprintln(w)
+		tail := replyText(st, "tail")
+		if tail == "" && st["retrieveApproved"] != true &&
+			(replyText(st, "state") == string(core.StepFailed) || st["retrieveRequested"] == true) {
+			fmt.Fprintln(w, "  output withheld · the human can approve agent retrieval in the UI")
+		}
+		if tail != "" {
+			for _, line := range strings.Split(strings.TrimRight(tail, "\n"), "\n") {
+				fmt.Fprintf(w, "  %s\n", line)
+			}
+		}
+	}
 }
 
 /* ── reply / cancel ────────────────────────────────────── */

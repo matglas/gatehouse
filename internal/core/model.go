@@ -92,11 +92,18 @@ type Grant struct {
 }
 
 // GrantSpec is the normalized per-step grant.
+//
+// Read/Write are directories and render to nono's --read/--write. The *_files
+// lists are single files and render to --read-file/--allow-file/--write-file;
+// nono rejects a file passed to the directory flags.
 type GrantSpec struct {
-	Read    []string `json:"read"`
-	Write   []string `json:"write"`
-	Network []string `json:"network"`
-	Sockets []string `json:"sockets"`
+	Read       []string `json:"read"`
+	ReadFiles  []string `json:"read_files"`
+	AllowFiles []string `json:"allow_files"`
+	Write      []string `json:"write"`
+	WriteFiles []string `json:"write_files"`
+	Network    []string `json:"network"`
+	Sockets    []string `json:"sockets"`
 }
 
 // Expect is a step's success expectation.
@@ -116,8 +123,12 @@ type StepSpec struct {
 	Env        map[string]string `json:"env,omitempty"`
 	Grant      GrantSpec         `json:"grant"`
 	Checkpoint bool              `json:"checkpoint"`
-	Expect     Expect            `json:"expect"`
-	Inputs     []string          `json:"inputs"`
+	// RetrieveOutput asks the human to share this step's output with the agent.
+	// It is a request, not a grant: the human still approves each step. A
+	// failed step needs no request; its output is always eligible on approval.
+	RetrieveOutput bool     `json:"retrieve_output,omitempty"`
+	Expect         Expect   `json:"expect"`
+	Inputs         []string `json:"inputs"`
 }
 
 // PreconditionFile records the approved sha of a declared input.
@@ -198,15 +209,21 @@ type Summary struct {
 
 // StepView is the UI-facing step.
 type StepView struct {
-	Title      string          `json:"title"`
-	Argv       []string        `json:"argv"`
-	Cwd        string          `json:"cwd,omitempty"`
-	Timeout    int             `json:"timeout"`
-	Grant      Grant           `json:"grant"`
-	Checkpoint bool            `json:"checkpoint"`
-	Note       string          `json:"note,omitempty"`
-	State      StepState       `json:"state"`
-	Result     *StepResultView `json:"result,omitempty"`
+	Index             int             `json:"index"`
+	Title             string          `json:"title"`
+	Argv              []string        `json:"argv"`
+	Cwd               string          `json:"cwd,omitempty"`
+	Timeout           int             `json:"timeout"`
+	Grant             Grant           `json:"grant"`
+	Checkpoint        bool            `json:"checkpoint"`
+	Note              string          `json:"note,omitempty"`
+	State             StepState       `json:"state"`
+	Result            *StepResultView `json:"result,omitempty"`
+	RetrieveRequested bool            `json:"retrieveRequested,omitempty"`
+	RetrieveApproved  bool            `json:"retrieveApproved,omitempty"`
+	RetrieveEligible  bool            `json:"retrieveEligible,omitempty"`
+	RetrievedBy       string          `json:"retrievedBy,omitempty"`
+	RetrievedAt       int64           `json:"retrievedAt,omitempty"`
 }
 
 // StepResultView is the UI-facing result of one step.
@@ -280,14 +297,22 @@ type RequestRecord struct {
 	Parent        string        `json:"parent,omitempty"`
 }
 
+// Retrieval records the human's approval to share one step's output with the
+// agent. Nil means the agent gets no output for that step.
+type Retrieval struct {
+	ApprovedBy string `json:"approvedBy,omitempty"`
+	ApprovedAt int64  `json:"approvedAt"`
+}
+
 // StepResult is the executor's record for one step.
 type StepResult struct {
-	Index  int       `json:"index"`
-	State  StepState `json:"state"`
-	Exit   *int      `json:"exit,omitempty"`
-	Ms     *int64    `json:"ms,omitempty"`
-	Tail   string    `json:"tail,omitempty"`
-	Output string    `json:"output,omitempty"`
+	Index     int        `json:"index"`
+	State     StepState  `json:"state"`
+	Exit      *int       `json:"exit,omitempty"`
+	Ms        *int64     `json:"ms,omitempty"`
+	Tail      string     `json:"tail,omitempty"`
+	Output    string     `json:"output,omitempty"`
+	Retrieval *Retrieval `json:"retrieval,omitempty"`
 }
 
 // StatusRecord is the mutable execution status on disk.
@@ -340,11 +365,16 @@ type FrozenRunbook struct {
 
 /* ── agent-visible views ───────────────────────────────── */
 
-// PublicStep is the agent-safe step status.
+// PublicStep is the agent-safe step status. Tail is present only after the
+// human approved agent retrieval for that step: a failed step always qualifies
+// for approval, a successful step only when its runbook asked for retrieval.
 type PublicStep struct {
-	Index int       `json:"index"`
-	State StepState `json:"state"`
-	Exit  *int      `json:"exit,omitempty"`
+	Index             int       `json:"index"`
+	State             StepState `json:"state"`
+	Exit              *int      `json:"exit,omitempty"`
+	RetrieveRequested bool      `json:"retrieveRequested,omitempty"`
+	RetrieveApproved  bool      `json:"retrieveApproved,omitempty"`
+	Tail              string    `json:"tail,omitempty"`
 }
 
 // PublicStatus is the token-scoped status returned to an agent.

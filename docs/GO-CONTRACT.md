@@ -84,7 +84,12 @@ Records and views (JSON tags are part of the contract):
 - `Provenance{Agent, Pane, Workspace, Session, Host, Cwd, CapSha, UID}`
 - `RequestRecord`, `StepResult`, `StatusRecord`, `DecisionRecord`
 - `PublicStatus{ID, State, Updated, Note, PausedFrom, Error, Drift, Steps}`,
-  `PublicStep{Index, State, Exit}`
+  `PublicStep{Index, State, Exit, RetrieveRequested, RetrieveApproved, Tail}`.
+  `Tail` is present only after the human approved agent retrieval for that
+  step (`status/GH-####.json` `steps[].retrieval`). A failed step is always
+  eligible for approval; a successful step only when its runbook set
+  `retrieve_output`. Output crosses to the agent over the token-scoped socket,
+  never through a grant on `outputs/`.
 
 Display helpers: `CountsOf([]Request) Counts`, `Ago(ms)`, `Clock(ms)`,
 `Stamp(ms)`, `NewMessage(who, text, at)`, `DriftFrom(summary, was, now)`,
@@ -141,14 +146,21 @@ Normalization rules:
 - A string `run` requires `shell: true` and becomes `/bin/sh -c <string>`.
   An argv list is used as-is. NUL bytes are rejected.
 - Timeout: default 300s, 1..1800s. TTL: default 15m, clamped 1..1440.
-- `grant.network` is not path-expanded; read/write/sockets are.
+- `grant.network` is not path-expanded; read/write/sockets and the file grants
+  are.
+- `grant.read`/`grant.write` are directories; `grant.read_files`,
+  `grant.allow_files`, and `grant.write_files` are single files and render to
+  nono's file flags.
+- `retrieve_output` is a per-step boolean read with the same truthiness as
+  `shell`/`checkpoint`; it requests human approval to share that step's output
+  and is part of the frozen runbook.
 - `Normalize` does not compute risk; call `Summarize` (the Store does).
 
 `RenderStep` returns the exact argv the executor must run. Host mode returns
 the argv unchanged. Sandboxed mode returns:
-`nono run --profile <p> [--read ... --write ... --allow-unix-socket ...
---allow-domain ...] [--name <n>] -- <argv>`. Grants are included only when
-`narrowed` is true.
+`nono run --profile <p> [--read ... --read-file ... --allow-file ... --write ...
+--write-file ... --allow-unix-socket ... --allow-domain ...] [--name <n>] --
+<argv>`. Grants are included only when `narrowed` is true.
 
 `InvocationHash` hashes
 `{mode, profile, narrowed, steps: [rendered argv...]}`. A decision's
@@ -244,6 +256,9 @@ func (s *Store) SessionForToken(token string) (string, bool)
 func (s *Store) Owned(id, token string) *RequestRecord
 func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool)
 func (s *Store) AddAgentMessage(id, token, text string) bool
+
+// ApproveRetrieval is a UI action, never an agent action.
+func (s *Store) ApproveRetrieval(id string, index int, actor string) (bool, string)
 func (s *Store) Cancel(id, token string) bool
 ```
 

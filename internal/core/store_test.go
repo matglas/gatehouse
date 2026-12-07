@@ -628,6 +628,90 @@ func TestCreateDeclaredGitMismatch(t *testing.T) {
 	}
 }
 
+func TestPublicStatusWithholdsTailUntilApproved(t *testing.T) {
+	s := newStore(t)
+	cwd := t.TempDir()
+	requested := jsonDoc(t, map[string]any{"steps": []any{map[string]any{
+		"name": "asked", "run": []any{"/bin/echo", "hi"}, "retrieve_output": true,
+	}}})
+	id := createOK(t, s, cwd, requested).ID
+	token := s.IssueToken("ses-test")
+
+	st := *s.Status(id)
+	exit := 0
+	st.Steps = []StepResult{{Index: 0, State: StepOK, Exit: &exit, Tail: "hello\nworld"}}
+	st.State = StateSucceeded
+	if err := s.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+
+	ps, ok := s.PublicStatus(id, token)
+	if !ok {
+		t.Fatal("no public status")
+	}
+	if ps.Steps[0].Tail != "" {
+		t.Fatalf("tail leaked before approval: %+v", ps.Steps[0])
+	}
+	if !ps.Steps[0].RetrieveRequested || ps.Steps[0].RetrieveApproved {
+		t.Fatalf("retrieval flags = %+v", ps.Steps[0])
+	}
+
+	if ok, msg := s.ApproveRetrieval(id, 0, "matthias"); !ok {
+		t.Fatalf("ApproveRetrieval: %s", msg)
+	}
+	ps, _ = s.PublicStatus(id, token)
+	if !ps.Steps[0].RetrieveApproved || ps.Steps[0].Tail != "hello\nworld" {
+		t.Fatalf("approved step = %+v", ps.Steps[0])
+	}
+	if ps.Steps[0].Exit == nil || *ps.Steps[0].Exit != 0 {
+		t.Fatalf("public exit = %v", ps.Steps[0].Exit)
+	}
+	if ok, _ := s.ApproveRetrieval(id, 0, "matthias"); !ok {
+		t.Fatal("repeating the approval should be a no-op success")
+	}
+}
+
+func TestRetrievalPolicyForFailuresAndUnrequestedSuccess(t *testing.T) {
+	s := newStore(t)
+	cwd := t.TempDir()
+	exit := 0
+
+	// A successful step that did not request retrieval can never be shared.
+	plain := createOK(t, s, cwd, jsonDoc(t, nil)).ID
+	st := *s.Status(plain)
+	st.Steps = []StepResult{{Index: 0, State: StepOK, Exit: &exit, Tail: "secret"}}
+	st.State = StateSucceeded
+	if err := s.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	if ok, msg := s.ApproveRetrieval(plain, 0, "matthias"); ok || msg == "" {
+		t.Fatalf("unrequested success was shareable: %v %q", ok, msg)
+	}
+
+	// A failed step is always eligible, even without a runbook request.
+	failed := createOK(t, s, cwd, jsonDoc(t, nil)).ID
+	st = *s.Status(failed)
+	exit1 := 1
+	st.Steps = []StepResult{{Index: 0, State: StepFailed, Exit: &exit1, Tail: "boom"}}
+	st.State = StateFailed
+	if err := s.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	if ok, msg := s.ApproveRetrieval(failed, 0, "matthias"); !ok {
+		t.Fatalf("failed step not eligible: %s", msg)
+	}
+	ps, _ := s.PublicStatus(failed, s.IssueToken("ses-test"))
+	if ps.Steps[0].Tail != "boom" || !ps.Steps[0].RetrieveApproved {
+		t.Fatalf("failed step after approval = %+v", ps.Steps[0])
+	}
+
+	// A step with no finished result has nothing to approve yet.
+	pending := createOK(t, s, cwd, jsonDoc(t, nil)).ID
+	if ok, _ := s.ApproveRetrieval(pending, 0, "matthias"); ok {
+		t.Fatal("pending step was shareable")
+	}
+}
+
 func TestTokensMessagesAndCancel(t *testing.T) {
 	s := newStore(t)
 	cwd := t.TempDir()
