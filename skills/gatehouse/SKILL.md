@@ -55,6 +55,12 @@ bytes. You may file and read requests; you never decide.
 directories; use `read_files`/`allow_files`/`write_files` for a single file,
 because nono rejects a file path on the directory flags.
 
+Write the runbook with the default umask and do **not** `chmod` it — not even
+`chmod 600`. The file needs no special mode, and permission changes are blocked
+by shell guards or add needless approval friction. If a mode change is truly
+required, give `chmod` a literal absolute path, never a variable or command
+substitution.
+
 Sandboxed example:
 
 ```yaml
