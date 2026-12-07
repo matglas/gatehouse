@@ -80,6 +80,25 @@ ID helper; `make passphrase` builds the portable Go helper. The checks are the
 same ones CI runs; see [CONTRIBUTING.md](CONTRIBUTING.md) for the full macOS
 check and dev-serve command.
 
+## Deployment
+
+When the user says "deploy", default to **use `gatehouse request`**. A rebuild is
+not a deploy, and an agent session is not the place to run the deployment
+command directly.
+
+- File the smallest `host`-mode runbook that performs the deployment while
+  `serve` stays alive: install or copy the built binary, run migrations, update a
+  unit/plist, or restart a non-gatehouse service. Explain in the rationale why
+  host mode is needed, keep the step list minimal, and stop at the human
+  decision. Never approve or submit the decision yourself.
+- Restarting the gatehouse `serve` process itself is the exception. A
+  `launchctl kickstart` step would kill the executor mid-step and leave the
+  request indeterminate, and a submitted launchd job can loop. Hand the human the
+  exact one-line restart and the binary path instead. Do not schedule the
+  restart from a step or wrap it in a submitted job.
+- After the human restarts the service, verify the running version read-only and
+  report it. Only then is the change deployed.
+
 ## UI screenshots
 
 `README.md` embeds `docs/ui-desktop.png` and `docs/ui-mobile.png`. Refresh both
