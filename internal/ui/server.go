@@ -750,6 +750,15 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJS(w, setupJS)
 		return
 	}
+	if path == "/watch.js" {
+		writeJS(w, watchJS)
+		return
+	}
+
+	if path == "/inbox/version" {
+		s.handleInboxVersion(w, r)
+		return
+	}
 
 	if path == "/setup" {
 		s.handlePassphraseSetup(w, r)

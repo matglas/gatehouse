@@ -34,6 +34,9 @@ var touchJS []byte
 //go:embed assets/setup.js
 var setupJS []byte
 
+//go:embed assets/watch.js
+var watchJS []byte
+
 //go:embed templates/*.html
 var templateFiles embed.FS
 
@@ -136,6 +139,15 @@ type pageData struct {
 	HasTouch          bool
 	HasPassphrase     bool
 	Refresh           int
+
+	// Result-page inbox watcher. A terminal detail page polls a cheap version
+	// endpoint and returns to the inbox after a short countdown when a new
+	// request appears.
+	Watch        bool
+	WatchURL     string
+	WatchNewest  string
+	WatchTotal   int
+	WatchSeconds int
 
 	// Local enrollment commands, resolved from the running helper directory.
 	TouchEnrollCommand   string
@@ -644,13 +656,30 @@ func (s *Server) renderInbox(w http.ResponseWriter, r *http.Request, filter, fla
 }
 
 func (s *Server) renderDetail(w http.ResponseWriter, req *http.Request, view core.Request, flash string) {
-	data := s.basePage(req, view.ID, "inbox", cspHTML)
+	watch := terminalState(view.State)
+	csp := cspHTML
+	if watch {
+		csp = cspJS
+	}
+	data := s.basePage(req, view.ID, "inbox", csp)
 	data.Flash = flash
 	data.Request = view
 	// An approval is queued until the executor claims it. Refresh briefly so
 	// the page moves to running/succeeded without a manual reload.
 	if view.State == core.StateApproved {
 		data.Refresh = 2
+	}
+	if watch {
+		// The result is final. Watch the inbox so new work pulls the human
+		// back instead of leaving them on a page that can no longer change.
+		views := s.store.Views()
+		data.Watch = true
+		data.WatchURL = "/inbox/version"
+		data.WatchTotal = len(views)
+		data.WatchSeconds = resultWatchSeconds
+		if len(views) > 0 {
+			data.WatchNewest = views[0].ID
+		}
 	}
 	s.render(w, http.StatusOK, "detail.html", data)
 }

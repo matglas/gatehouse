@@ -139,6 +139,8 @@
     </div>
   </aside>
 </div>
+{{if .Watch}}<div id="gh-watch" hidden data-version-url="{{.WatchURL}}" data-newest="{{.WatchNewest}}" data-total="{{.WatchTotal}}" data-seconds="{{.WatchSeconds}}" data-return="/"></div>
+<script src="/watch.js"></script>{{end}}
 {{template "foot" .}}{{end}}
 
 {{define "option_list"}}{{if .}}<ul class="opts">{{range .}}<li class="mono">{{.}}</li>{{end}}</ul>{{end}}{{end}}
