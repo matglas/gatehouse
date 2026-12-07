@@ -23,11 +23,14 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/matglas/gatehouse/internal/config"
 	"github.com/matglas/gatehouse/internal/core"
 )
 
 // Config controls the HTTP and socket listeners.
 type Config struct {
+	// Host and Port are the initial listen address. The loopback-only /config
+	// page may change them at runtime; the live values are inside Server.
 	Host       string
 	Port       int
 	User       string
@@ -36,6 +39,9 @@ type Config struct {
 	// gatehouse-passphrase) live. Empty falls back to GATEHOUSE_HELPER_DIR,
 	// then the directory of the running executable.
 	HelperDir string
+	// ProfileDir is where nono profiles are installed. Empty falls back to
+	// ~/.config/nono/profiles. Tests point it at a temp directory.
+	ProfileDir string
 	// Dev explicitly disables the WebAuthn human-presence requirement for
 	// dangerous approvals. It is only settable through `serve --dev` /
 	// GATEHOUSE_DEV=1, which also refuses a non-loopback HOST.
@@ -52,6 +58,11 @@ type runState struct {
 	done     chan struct{}
 	doneOnce sync.Once
 
+	// restart asks Run to hand the generation back to the supervisor. It is
+	// closed once by a config change that needs a new listen address.
+	restart     chan struct{}
+	restartOnce sync.Once
+
 	serveErr chan error
 
 	servers  []*http.Server
@@ -66,6 +77,7 @@ func newRunState() *runState {
 	return &runState{
 		ready:    make(chan struct{}),
 		done:     make(chan struct{}),
+		restart:  make(chan struct{}),
 		serveErr: make(chan error, 8),
 	}
 }
@@ -76,6 +88,26 @@ type Server struct {
 	store *core.Store
 	cfg   Config
 	csrf  string
+
+	// The listen address is mutable: the loopback-only /config page may change
+	// it. Dev, User, SocketPath, and HelperDir are fixed for the process.
+	listenMu sync.Mutex
+	host     string
+	port     int
+	// lastGood is the last address that actually bound; bindWarn explains a
+	// fallback after a saved address failed to bind.
+	lastGoodHost string
+	lastGoodPort int
+	bindWarn     string
+
+	// pending holds listeners bound before a restart handoff so a bad address
+	// or an occupied port cannot leave the human without a UI.
+	pendingMu sync.Mutex
+	pending   *pendingListeners
+
+	// saveMu serializes configuration saves so two concurrent posts cannot
+	// interleave the file write, profile change, and listener swap.
+	saveMu sync.Mutex
 
 	mu      sync.Mutex
 	cur     *runState
@@ -154,10 +186,15 @@ func New(store *core.Store, cfg Config) *Server {
 			cfg.HelperDir = filepath.Dir(exe)
 		}
 	}
+	if cfg.ProfileDir == "" {
+		cfg.ProfileDir = config.ProfileDir(core.Home)
+	}
 	s := &Server{
 		store:          store,
 		cfg:            cfg,
 		csrf:           newCSRFToken(),
+		host:           cfg.Host,
+		port:           cfg.Port,
 		cur:            newRunState(),
 		rate:           make(map[string][]time.Time),
 		sessions:       make(map[string]time.Time),
@@ -194,6 +231,101 @@ func (s *Server) Addr() string {
 // SocketPath is the Unix socket the RPC listener uses.
 func (s *Server) SocketPath() string { return s.cfg.SocketPath }
 
+// listenAddr returns the current listen address.
+func (s *Server) listenAddr() (string, int) {
+	s.listenMu.Lock()
+	defer s.listenMu.Unlock()
+	return s.host, s.port
+}
+
+func (s *Server) setListenAddr(host string, port int) {
+	s.listenMu.Lock()
+	s.host, s.port = host, port
+	s.listenMu.Unlock()
+}
+
+// restartError is returned by Run when a config change asked for a new listen
+// address. The supervisor recognizes RestartRequested and restarts without
+// backoff.
+type restartError struct{ reason string }
+
+func (e restartError) Error() string        { return "ui: restart requested: " + e.reason }
+func (restartError) RestartRequested() bool { return true }
+
+// requestRestart asks Run for the current generation to hand back to the
+// supervisor. It reports false when the generation already stopped.
+func (s *Server) requestRestart(st *runState) bool {
+	if st == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active || s.cur != st || st.stopping || st.stopped {
+		return false
+	}
+	st.restartOnce.Do(func() { close(st.restart) })
+	return true
+}
+
+// currentRun returns the live generation, or nil when the server is not
+// running.
+func (s *Server) currentRun() *runState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active {
+		return nil
+	}
+	return s.cur
+}
+
+// pendingListeners are bound but not yet serving. start adopts them for the
+// next generation when the address still matches.
+type pendingListeners struct {
+	host     string
+	port     int
+	primary  net.Listener
+	loopback net.Listener
+}
+
+func (p *pendingListeners) close() {
+	if p == nil {
+		return
+	}
+	if p.primary != nil {
+		_ = p.primary.Close()
+	}
+	if p.loopback != nil {
+		_ = p.loopback.Close()
+	}
+}
+
+// stashPending installs p for the next start. Any earlier pending set is
+// closed: a second change before the restart would otherwise leak listeners.
+func (s *Server) stashPending(p *pendingListeners) {
+	s.pendingMu.Lock()
+	old := s.pending
+	s.pending = p
+	s.pendingMu.Unlock()
+	old.close()
+}
+
+// takePending adopts listeners bound for exactly host:port. A mismatch closes
+// them and returns nil so start binds normally.
+func (s *Server) takePending(host string, port int) *pendingListeners {
+	s.pendingMu.Lock()
+	p := s.pending
+	s.pending = nil
+	s.pendingMu.Unlock()
+	if p == nil {
+		return nil
+	}
+	if p.host != host || p.port != port {
+		p.close()
+		return nil
+	}
+	return p
+}
+
 var (
 	errAlreadyRunning = errors.New("ui: server is already running")
 	errRunStopped     = errors.New("ui: run stopped during startup")
@@ -225,16 +357,22 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	var runErr error
+	restart := false
 	select {
 	case <-ctx.Done():
 	case <-st.done:
 	case runErr = <-st.serveErr:
+	case <-st.restart:
+		restart = true
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.stop(st, shutdownCtx); err != nil && runErr == nil {
 		runErr = err
+	}
+	if runErr == nil && restart && ctx.Err() == nil {
+		return restartError{reason: "listen address changed"}
 	}
 	return runErr
 }
@@ -264,6 +402,12 @@ func (s *Server) start(st *runState) error {
 		return errRunStopped
 	}
 
+	host, port := s.listenAddr()
+	// Listeners bound by a config change are adopted here so the address is
+	// already proven bindable before the old generation was torn down.
+	pending := s.takePending(host, port)
+	defer func() { pending.close() }()
+
 	sockLn, err := s.listenSocket()
 	if err != nil {
 		return fmt.Errorf("ui: unix socket %s: %w", s.cfg.SocketPath, err)
@@ -278,11 +422,34 @@ func (s *Server) start(st *runState) error {
 	s.mu.Unlock()
 	go s.acceptLoop(sockLn)
 
-	primary, err := net.Listen("tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))
-	if err != nil {
-		_ = sockLn.Close()
-		_ = os.Remove(s.cfg.SocketPath)
-		return fmt.Errorf("ui: http listen %s:%d: %w", s.cfg.Host, s.cfg.Port, err)
+	var primary net.Listener
+	var fallbackMsg string
+	if pending != nil && pending.primary != nil {
+		primary = pending.primary
+		pending.primary = nil
+	} else {
+		primary, err = net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		if err != nil {
+			// A saved address that cannot bind (or a same-port host change
+			// that could not be pre-bound) must not leave the human without a
+			// UI. Stay on the last address that worked and say so on /config.
+			if fb, fbHost, fbPort, ok := s.bindFallback(host, port); ok {
+				fallbackMsg = fmt.Sprintf(
+					"The saved listen address %s could not be bound (%v); still serving %s.",
+					net.JoinHostPort(host, strconv.Itoa(port)), err,
+					net.JoinHostPort(fbHost, strconv.Itoa(fbPort)))
+				log.Printf("gatehouse: %s", fallbackMsg)
+				primary = fb
+				host, port = fbHost, fbPort
+				s.setListenAddr(fbHost, fbPort)
+				err = nil
+			}
+		}
+		if err != nil {
+			_ = sockLn.Close()
+			_ = os.Remove(s.cfg.SocketPath)
+			return fmt.Errorf("ui: http listen %s:%d: %w", host, port, err)
+		}
 	}
 	if !s.stateLive(st) {
 		_ = primary.Close()
@@ -292,6 +459,14 @@ func (s *Server) start(st *runState) error {
 	s.mu.Lock()
 	st.addr = primary.Addr().String()
 	s.mu.Unlock()
+	// An ephemeral bind (PORT=0) becomes a concrete port. Record it so /config
+	// compares against what is actually serving and can persist it.
+	if _, actualPort, splitErr := net.SplitHostPort(primary.Addr().String()); splitErr == nil {
+		if n, convErr := strconv.Atoi(actualPort); convErr == nil && n != port {
+			port = n
+			s.setListenAddr(host, n)
+		}
+	}
 	if !s.addServer(st, primary) {
 		_ = primary.Close()
 		return errRunStopped
@@ -299,15 +474,24 @@ func (s *Server) start(st *runState) error {
 
 	// A non-loopback primary bind also gets a canonical loopback listener on
 	// the exact same port. Wildcard binds already include loopback.
-	if hostNeedsLoopback(s.cfg.Host) {
-		_, port, splitErr := net.SplitHostPort(primary.Addr().String())
+	if hostNeedsLoopback(host) {
+		_, actualPort, splitErr := net.SplitHostPort(primary.Addr().String())
 		if splitErr == nil {
-			loop, loopErr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
-			if loopErr != nil {
-				log.Printf("gatehouse: loopback listener on 127.0.0.1:%s failed: %v", port, loopErr)
-			} else if !s.addServer(st, loop) {
-				_ = loop.Close()
-				return errRunStopped
+			var loop net.Listener
+			if pending != nil && pending.loopback != nil {
+				loop = pending.loopback
+				pending.loopback = nil
+			} else {
+				loop, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", actualPort))
+				if err != nil {
+					log.Printf("gatehouse: loopback listener on 127.0.0.1:%s failed: %v", actualPort, err)
+				}
+			}
+			if loop != nil {
+				if !s.addServer(st, loop) {
+					_ = loop.Close()
+					return errRunStopped
+				}
 			}
 		}
 	}
@@ -315,6 +499,10 @@ func (s *Server) start(st *runState) error {
 	if !s.stateLive(st) {
 		return errRunStopped
 	}
+	s.listenMu.Lock()
+	s.lastGoodHost, s.lastGoodPort = host, port
+	s.bindWarn = fallbackMsg
+	s.listenMu.Unlock()
 	if _, err := s.ensureSetupCode(); err != nil {
 		log.Printf("gatehouse: passkey setup code: %v", err)
 	}
@@ -324,6 +512,23 @@ func (s *Server) start(st *runState) error {
 	go s.expireLoop(st)
 	st.readyOnce.Do(func() { close(st.ready) })
 	return nil
+}
+
+// bindFallback binds the last address that worked after the requested one
+// failed. It returns false when there is no different known-good address or
+// that address also fails.
+func (s *Server) bindFallback(failedHost string, failedPort int) (net.Listener, string, int, bool) {
+	s.listenMu.Lock()
+	host, port := s.lastGoodHost, s.lastGoodPort
+	s.listenMu.Unlock()
+	if host == "" || (host == failedHost && port == failedPort) {
+		return nil, "", 0, false
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return nil, "", 0, false
+	}
+	return ln, host, port, true
 }
 
 func (s *Server) addServer(st *runState, ln net.Listener) bool {
@@ -503,6 +708,19 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if path == "/setup" {
 		s.handlePassphraseSetup(w, r)
+		return
+	}
+
+	if path == "/config" {
+		switch r.Method {
+		case http.MethodGet:
+			s.handleConfigPage(w, r, http.StatusOK, "")
+		case http.MethodPost:
+			s.handleConfigSave(w, r)
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
 		return
 	}
 

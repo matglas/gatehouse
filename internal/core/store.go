@@ -40,8 +40,21 @@ func NewDefault() (*Store, error) {
 // Paths returns the store's state locations.
 func (s *Store) Paths() Paths { return s.p }
 
-// Profile returns the default nono profile.
-func (s *Store) Profile() string { return s.profile }
+// Profile returns the default nono profile. It is read under the store lock so
+// a live configuration change is safe to apply while requests are filed.
+func (s *Store) Profile() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.profile
+}
+
+// SetProfile changes the default nono profile used for new requests. Requests
+// already frozen keep the profile they were approved with.
+func (s *Store) SetProfile(profile string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.profile = profile
+}
 
 /* ── journal ───────────────────────────────────────────── */
 
@@ -429,7 +442,16 @@ func (s *Store) frozenLocked(record RequestRecord) (*FrozenRunbook, bool) {
 	if err != nil {
 		return nil, false
 	}
-	norm, err := Normalize(doc, record.Requester.Cwd, s.profile)
+	// Re-normalize with the profile the request was frozen with, not the
+	// store's current default. The frozen bytes do not record a profile that
+	// was inherited at creation, so using the live default would change the
+	// rendered invocation and invalidate a pending approval after a config
+	// change. Empty is a legacy record; fall back to the current default.
+	profile := record.Profile
+	if profile == "" {
+		profile = s.profile
+	}
+	norm, err := Normalize(doc, record.Requester.Cwd, profile)
 	if err != nil {
 		return nil, false
 	}

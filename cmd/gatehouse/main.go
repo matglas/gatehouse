@@ -20,6 +20,7 @@ import (
 
 	"github.com/matglas/gatehouse/internal/admin"
 	"github.com/matglas/gatehouse/internal/cli"
+	"github.com/matglas/gatehouse/internal/config"
 	"github.com/matglas/gatehouse/internal/core"
 	"github.com/matglas/gatehouse/internal/executor"
 	"github.com/matglas/gatehouse/internal/openui"
@@ -36,6 +37,9 @@ const usage = `gatehouse — ask a human, once
 
   gatehouse serve [--dev] [--open-if-unconfigured]
       Start the UI (HTTP + Unix socket) and the executor in one process.
+      The listening address and default nono profile come from
+      $GATEHOUSE_STATE/config.json, then HOST/PORT/GATEHOUSE_PROFILE; change
+      them on the loopback-only /config page.
       --dev (or GATEHOUSE_DEV=1) permits the local-confirm checkbox instead of
       WebAuthn proof for dangerous approvals and refuses a non-loopback HOST.
       Only use it with temp state; never for production approvals.
@@ -43,7 +47,7 @@ const usage = `gatehouse — ask a human, once
       after startup only when no shared passphrase is enrolled.
   gatehouse open
       Open the running UI in the default browser at http://localhost:<PORT>.
-      PORT defaults to 4137; PORT=0 cannot be resolved from this command.
+      PORT comes from config.json or the environment; 0 cannot be resolved.
   gatehouse seed
       Create the three demo requests in the state directory.
   gatehouse admin drop <id>... [--yes]
@@ -129,22 +133,23 @@ func serve(args []string) int {
 		}
 	}
 
-	host := envOr("HOST", "127.0.0.1")
-	if dev && !devLoopbackHost(host) {
+	settings, _, err := config.Resolve(core.Root, config.EnvFromOS())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gatehouse: %v\n", err)
+		return 1
+	}
+	host := settings.Host
+	if dev && !config.IsLoopback(host) {
 		fmt.Fprintf(os.Stderr, "gatehouse: --dev refuses non-loopback HOST %q; use 127.0.0.1, ::1, or localhost\n", host)
 		return 1
 	}
 
-	store, err := core.NewDefault()
+	store, err := core.New(core.Root, settings.Profile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gatehouse: %v\n", err)
 		return 1
 	}
-	port, err := portFromEnv()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "gatehouse: %v\n", err)
-		return 1
-	}
+	port := settings.Port
 	user := envOr("GATEHOUSE_USER", core.DefaultUser())
 	interval, err := pollInterval()
 	if err != nil {
@@ -155,6 +160,12 @@ func serve(args []string) int {
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, "%s %s\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 			fmt.Sprintf(format, args...))
+	}
+	logf("config: host %s (%s) · port %d (%s) · profile %s (%s)",
+		host, settings.HostSource, port, settings.PortSource, settings.Profile, settings.ProfileSource)
+	if !profileInstalled(settings.Profile) {
+		logf("WARNING: nono profile %q is not installed under %s; sandboxed steps will fail until it exists",
+			settings.Profile, core.HomeShort(config.ProfileDir(core.Home)))
 	}
 	if dev {
 		logf("WARNING: DEV MODE — human-presence proof is disabled; dangerous approvals accept a checkbox")
@@ -249,16 +260,17 @@ func openCommandWith(args []string, stdout, stderr io.Writer, opener openui.Runn
 			return 1
 		}
 	}
-	port, err := portFromEnv()
+	settings, _, err := config.Resolve(core.Root, config.EnvFromOS())
 	if err != nil {
 		fmt.Fprintf(stderr, "gatehouse: %v\n", err)
 		return 1
 	}
-	if port == 0 {
+	uiPort := settings.Port
+	if uiPort == 0 {
 		fmt.Fprintln(stderr, "gatehouse: cannot determine the UI port because PORT=0; set PORT to the actual port or use the address printed by serve")
 		return 1
 	}
-	rawURL := openui.URL(port)
+	rawURL := openui.URL(uiPort)
 	fmt.Fprintln(stdout, rawURL)
 	if err := openui.Open(rawURL, opener); err != nil {
 		fmt.Fprintf(stderr, "gatehouse: could not open %s: %v\n", rawURL, err)
@@ -407,7 +419,12 @@ func shortHash(hash string) string {
 }
 
 func seedDemo() int {
-	store, err := core.NewDefault()
+	settings, _, err := config.Resolve(core.Root, config.EnvFromOS())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gatehouse: %v\n", err)
+		return 1
+	}
+	store, err := core.New(core.Root, settings.Profile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gatehouse: %v\n", err)
 		return 1
@@ -503,6 +520,25 @@ func serviceInstall(args []string) int {
 		return 1
 	}
 	opts.DryRun = *dryRun || *printOnly
+
+	configRoot := opts.State
+	if configRoot == "" {
+		configRoot = core.Root
+	}
+	settings, _, err := config.Resolve(configRoot, config.EnvFromOS())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gatehouse: %v\n", err)
+		return 1
+	}
+	if opts.Host == "" {
+		opts.Host = settings.Host
+	}
+	if opts.Port == "" {
+		opts.Port = strconv.Itoa(settings.Port)
+	}
+	if opts.Profile == "" {
+		opts.Profile = settings.Profile
+	}
 
 	paths, err := service.PathsFor(opts)
 	if err != nil {
@@ -605,18 +641,6 @@ func printCommands(commands []string) {
 	}
 }
 
-func portFromEnv() (int, error) {
-	raw := os.Getenv("PORT")
-	if raw == "" {
-		return 4137, nil
-	}
-	port, err := strconv.Atoi(raw)
-	if err != nil || port < 0 || port > 65535 {
-		return 0, fmt.Errorf("invalid PORT %q", raw)
-	}
-	return port, nil
-}
-
 func pollInterval() (time.Duration, error) {
 	raw := os.Getenv("GATEHOUSE_POLL_MS")
 	if raw == "" {
@@ -649,23 +673,21 @@ func envOr(key, def string) string {
 	return def
 }
 
+// profileInstalled reports whether a nono profile file exists under the
+// user's profile directory.
+func profileInstalled(name string) bool {
+	for _, p := range config.Profiles(config.ProfileDir(core.Home)) {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
 func envTruthy(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "yes", "on":
 		return true
 	}
 	return false
-}
-
-// devLoopbackHost is deliberately stricter than "the kernel accepted the
-// bind": a wildcard address would expose dev mode beyond loopback.
-func devLoopbackHost(host string) bool {
-	h := strings.TrimSpace(strings.ToLower(host))
-	h = strings.TrimPrefix(h, "[")
-	h = strings.TrimSuffix(h, "]")
-	if h == "" || h == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
 }

@@ -320,7 +320,8 @@ func (s *Server) passkeyUserFrom(record *passkeyRecord) *passkeyUser {
 func (s *Server) localhostOrigin() string {
 	_, port, err := net.SplitHostPort(s.Addr())
 	if err != nil || port == "" || port == "0" {
-		port = strconv.Itoa(s.cfg.Port)
+		_, current := s.listenAddr()
+		port = strconv.Itoa(current)
 	}
 	return "http://localhost:" + port
 }

@@ -1,0 +1,83 @@
+{{define "config.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><span>configuration</span></div>
+
+<section class="page-head">
+  <div>
+    <h1>Configuration</h1>
+    <p class="sub">Listening address and default nono profile · loopback only · changes survive a restart</p>
+  </div>
+  <div class="head-note">bound <span class="mono">{{.ConfigBoundAddr}}</span></div>
+</section>
+
+{{if .ConfigNotice}}<div class="banner info">{{.ConfigNotice}}</div>{{end}}
+{{if .ConfigError}}<div class="banner host"><strong>{{.ConfigError}}</strong></div>{{end}}
+
+{{if .ConfigApplied}}
+<div class="card decision">
+  <h3>Saved · restarting the UI</h3>
+  <p class="lead">The supervisor is restarting the UI listener. The executor keeps running and pending requests are untouched.</p>
+  <dl class="kv">
+    <dt>previous</dt><dd class="mono">{{.ConfigOldAddr}}</dd>
+    <dt>new</dt><dd class="mono">{{.ConfigNewURL}}</dd>
+  </dl>
+  <p class="fine">This page refreshes automatically once the new listener is up. If it does not, open <a href="{{.ConfigNewURL}}">{{.ConfigNewURL}}</a>.</p>
+  <p><a class="btn primary" href="{{.ConfigNewURL}}">Open the new address</a></p>
+</div>
+{{else}}
+{{if .ConfigMismatch}}<div class="banner dev">
+  <strong>The saved address is not the active listener.</strong>
+  Saved <span class="mono">{{.ConfigSavedHost}}:{{.ConfigSavedPort}}</span> · active <span class="mono">{{.ConfigHost}}:{{.ConfigPort}}</span>. The previous address is still serving. Fix the saved values and save again.
+</div>{{end}}
+{{if .ConfigNonLoopback}}<div class="banner host">
+  <strong>This UI is reachable beyond loopback.</strong>
+  There is no HTTPS. A remote peer must sign in with the shared passphrase, and every execution approval re-enters it. Touch ID and WebAuthn stay on this Mac.
+</div>{{end}}
+
+<div class="card decision">
+  <h3>Serve settings</h3>
+  <p class="lead">Values are saved to <span class="mono">{{.ConfigPath}}</span> inside the state root. A key that is not saved falls back to the environment, then to the built-in default.</p>
+
+  <form method="post" action="/config">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="config-grid">
+      <label class="field"><span>Host</span>
+        <input name="host" value="{{.ConfigHost}}" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      </label>
+      <label class="field"><span>Port</span>
+        <input name="port" value="{{.ConfigPort}}" inputmode="numeric" pattern="[0-9]+" autocomplete="off" required>
+      </label>
+      <label class="field"><span>Default nono profile</span>
+        <select name="profile">
+          {{range .ConfigProfiles}}<option value="{{.}}"{{if eq . $.ConfigProfile}} selected{{end}}>{{.}}</option>{{end}}
+        </select>
+      </label>
+    </div>
+    <p class="fine">Host must be an IP literal, <span class="mono">localhost</span>, or a wildcard (<span class="mono">0.0.0.0</span>, <span class="mono">::</span>). Port 0 is refused because an ephemeral port cannot be reopened. {{if .ConfigDev}}Dev mode refuses a non-loopback host.{{end}}</p>
+
+    {{if .ConfigPassphrase}}
+    <label class="field"><span>Shared passphrase · only to change the address</span>
+      <input type="password" name="passphrase" autocomplete="current-password" spellcheck="false">
+    </label>
+    <p class="fine">A host or port change needs the shared passphrase. A profile change applies immediately, needs no restart, and keeps the frozen profile of pending requests. The passphrase is never stored, rendered, or logged.</p>
+    {{else}}
+    <p class="fine warn">No shared passphrase is enrolled. Set it in Terminal outside nono with <span class="mono">gatehouse-passphrase set</span> before changing the listening address. Profile changes still work.</p>
+    {{end}}
+
+    <div class="form-actions">
+      <button class="btn primary" type="submit">Save</button>
+      <span class="fine">{{.ConfigHostSource}} host · {{.ConfigPortSource}} port · {{.ConfigProfileSource}} profile</span>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h3>What a save does</h3>
+  <ul class="prose">
+    <li><strong>Profile only</strong> — new requests use the new default. Requests already filed keep the profile and invocation they were approved with.</li>
+    <li><strong>Host or port</strong> — the new listener is bound first when possible, then the supervisor restarts only the UI. The executor keeps running. If the saved address cannot bind, the previous address keeps serving and this page says so.</li>
+    <li><strong>Recorded</strong> — every accepted change is appended to the journal as <span class="mono">config.change</span>, with the old and new values.</li>
+  </ul>
+  <p class="fine">This page is loopback only, CSRF protected, and address changes are rate limited. Remote sessions never see it.</p>
+</div>
+{{end}}
+{{template "foot" .}}{{end}}

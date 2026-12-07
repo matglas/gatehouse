@@ -264,6 +264,13 @@ never reads state files — only the socket.
 
 ## Environment variables
 
+Effective values come from `$GATEHOUSE_STATE/config.json` first, then the
+environment, then the built-in default. The loopback-only `/config` page writes
+that file for `HOST`, `PORT`, and `GATEHOUSE_PROFILE`; see
+[Configuration page](#configuration-page). The precedence is deliberate: a
+launchd job always sets its plist environment, and an environment-wins order
+would undo every change made from the page on the next restart.
+
 | Variable | Default | Used by | Purpose |
 |---|---|---|---|
 | `GATEHOUSE_STATE` | `~/.local/state/gatehouse` | serve, CLI | State root. Must match. |
@@ -283,12 +290,44 @@ never reads state files — only the socket.
 | `HERDR_PANE_ID`, `HERDR_WORKSPACE_ID` | `no-herdr` | CLI | Provenance labels only; no herdr API call is made. |
 | `NONO_CAP_FILE` | — | CLI | If set, its sha256 is recorded as `capSha` provenance. |
 
+## Configuration page
+
+`http://localhost:<port>/config` is the supported way to change the listening
+address and the default nono profile without editing the environment or
+reinstalling the service. It is served by the same supervisor process.
+
+- **Loopback only.** A non-loopback peer is refused with `403`, even with a
+  valid remote session. The nav link is hidden for remote requests.
+- **CSRF protected.** The form carries the same per-process token as every
+  other state-changing page.
+- **Address changes need the shared passphrase.** A host or port change is a
+  deliberate exposure decision, so it also requires the shared passphrase
+  enrolled with `gatehouse-passphrase set` (the same secret used for remote
+  login and execution approval). If no passphrase is enrolled, the page refuses
+  the change and says how to set one. Attempts are rate limited.
+- **Profile changes apply live.** A new default nono profile takes effect for
+  new requests immediately. Requests already filed keep the profile they were
+  frozen and approved with; changing the default never invalidates a pending
+  approval.
+- **Restart is handled by the supervisor.** When host or port changes, the new
+  listener is bound before the old one is torn down when possible, then the UI
+  component hands back to the supervisor, which restarts only the UI. The
+  executor and in-flight work keep running. A saved address that cannot bind
+  stays off; the previous address keeps serving and the page says so.
+- **Journaled.** Every accepted change is appended as a `config.change`
+  journal entry with the old and new values.
+
+Values are saved to `$GATEHOUSE_STATE/config.json` (mode `0600`). An absent key
+falls back to the environment and then the built-in default. `GATEHOUSE_STATE`
+and `GATEHOUSE_SOCKET` are deliberately not editable from the page.
+
 ## State layout
 
 Default root: `~/.local/state/gatehouse` (owner-only directories).
 
 ```
 ui.sock                         Unix socket, mode 0600
+config.json                     saved host, port, and default nono profile, mode 0600
 requests/GH-####.json           normalized request record
 runbooks/<sha256>.txt           frozen raw runbook bytes, written once
 status/GH-####.json             state, step results, lease, drift, decision summary
@@ -411,12 +450,12 @@ nothing in this repository is added to nono's profile directory.
 ## Exposure
 
 The UI binds loopback by default. Binding a ZeroTier or LAN address is possible
-with `HOST=...`, but there is no HTTPS. A remote peer must log in with the shared
-passphrase, and every execution response requires re-entering that passphrase
-for the single approval. Touch ID and WebAuthn stay local. Treat wider binding as
-a deliberate risk, not a feature: ZeroTier encrypts transport, but the
-application remains plain HTTP, and the passphrase and session cookie are exposed
-on the wire.
+with `HOST=...` or from the loopback-only `/config` page, but there is no HTTPS.
+A remote peer must log in with the shared passphrase, and every execution
+response requires re-entering that passphrase for the single approval. Touch ID
+and WebAuthn stay local. Treat wider binding as a deliberate risk, not a feature:
+ZeroTier encrypts transport, but the application remains plain HTTP, and the
+passphrase and session cookie are exposed on the wire.
 
 When `HOST` is non-loopback, a second listener on `127.0.0.1` uses the same port
 and handler, so local review keeps working. Each request is gated on the
@@ -438,6 +477,10 @@ receiving listener's actual source IP, not on forwarded headers.
   restart `serve`.
 - **`drifted`** — git HEAD, branch, the nono profile, or a declared input file
   changed after approval. Review and approve again.
+- **A saved `/config` address is not active** — the value in
+  `$GATEHOUSE_STATE/config.json` takes precedence over the environment. If the
+  address could not bind, the previous listener keeps serving and `/config`
+  shows both addresses plus the bind error. Fix the saved value and save again.
 - **403 / "refused" on a decision POST** — the CSRF token is missing or stale
   (for example after a `serve` restart, which rotates the per-process token), or
   a production execution approval had no verified proof. A remote execution

@@ -56,6 +56,12 @@ func (f *fake) shutdownCount() int {
 	return f.shutdowns
 }
 
+// testRestartError asks the supervisor to restart without backoff.
+type testRestartError struct{}
+
+func (testRestartError) Error() string          { return "restart requested" }
+func (testRestartError) RestartRequested() bool { return true }
+
 func fastSupervisor(components ...Component) *Supervisor {
 	s := New(components...)
 	s.backoffMin = 5 * time.Millisecond
@@ -162,6 +168,42 @@ func TestPanicIsRecoveredAndRestarted(t *testing.T) {
 	}
 	if got := comp.callCount(); got < 2 {
 		t.Fatalf("calls = %d, want at least 2", got)
+	}
+}
+
+func TestRestartRequestSkipsBackoff(t *testing.T) {
+	started := make(chan struct{}, 8)
+	comp := &fake{
+		name: "reconfiguring",
+		runFn: func(ctx context.Context, call int) error {
+			started <- struct{}{}
+			if call == 1 {
+				return testRestartError{}
+			}
+			<-ctx.Done()
+			return nil
+		},
+	}
+	s := fastSupervisor(comp)
+	// Any backoff at all would blow the deadline; a restart request must not
+	// wait for it.
+	s.backoffMin = time.Hour
+	s.backoffMax = time.Hour
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := start(s, ctx)
+
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("restart request waited for backoff (calls=%d)", comp.callCount())
+		}
+	}
+
+	cancel()
+	if err := waitStop(t, done); err != nil {
+		t.Fatalf("Run returned %v, want nil", err)
 	}
 }
 

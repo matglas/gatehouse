@@ -82,13 +82,20 @@ fallback). See [ONBOARDING.md](ONBOARDING.md) for the full first-run flow.
 
 ### Change host, port, profile, state, or socket
 
-Defaults come from the current environment and the normal `serve` defaults:
-`HOST=127.0.0.1`, `PORT=4137`, `GATEHOUSE_PROFILE=default`,
-`GATEHOUSE_STATE=~/.local/state/gatehouse`, and
+Defaults come from the saved overlay, then the current environment, then the
+normal `serve` defaults: `HOST=127.0.0.1`, `PORT=4137`,
+`GATEHOUSE_PROFILE=default`, `GATEHOUSE_STATE=~/.local/state/gatehouse`, and
 `GATEHOUSE_SOCKET=<state>/ui.sock`.
 
-Reinstall with explicit values; `--force` is required because the plist already
-exists:
+**Host, port, and profile:** change them on the loopback-only
+`http://localhost:<port>/config` page. The values are saved to
+`$GATEHOUSE_STATE/config.json`, which takes precedence over the plist
+environment, so they survive a launchd restart. A host or port change asks the
+supervisor to restart only the UI; a profile change applies immediately. You do
+not need to reinstall the service.
+
+**State, socket, or binary path:** reinstall with explicit values; `--force` is
+required because the plist already exists:
 
 ```sh
 gatehouse service install --force \
@@ -98,9 +105,10 @@ gatehouse service install --force \
   --socket "$HOME/.local/state/gatehouse/ui.sock"
 ```
 
-Any value omitted falls back to the current environment, then the normal
-default. All values are written into the plist's `EnvironmentVariables`, so the
-service does not depend on your shell's exports at login.
+Any value omitted falls back to the saved `/config` overlay, then the current
+environment, then the normal default. All values are written into the plist's
+`EnvironmentVariables`, so the service does not depend on your shell's exports at
+login. The overlay still wins for host, port, and profile.
 
 ## Status
 
@@ -188,6 +196,10 @@ than only killing the process.
 | `StandardOutPath` | `~/Library/Logs/gatehouse/serve.log` |
 | `StandardErrorPath` | `~/Library/Logs/gatehouse/serve.err.log` |
 | `EnvironmentVariables` | `PATH`, `GATEHOUSE_STATE`, `GATEHOUSE_SOCKET`, `GATEHOUSE_PROFILE`, `HOST`, `PORT` |
+
+`$GATEHOUSE_STATE/config.json` overrides `HOST`, `PORT`, and `GATEHOUSE_PROFILE`
+from the plist. Change them on the loopback-only `/config` page; the plist is
+only the fallback.
 
 `PATH` is
 `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`, so `nono`, `git`, and other

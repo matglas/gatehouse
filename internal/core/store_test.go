@@ -114,6 +114,48 @@ func TestCreateFreezesRunbookAndSnapshots(t *testing.T) {
 	}
 }
 
+func TestProfileChangeKeepsFrozenRequests(t *testing.T) {
+	s := newStore(t)
+	if got := s.Profile(); got != "test" {
+		t.Fatalf("initial profile = %q", got)
+	}
+	cwd := t.TempDir()
+	created := createOK(t, s, cwd, jsonDoc(t, nil))
+	record := s.Request(created.ID)
+	if record == nil || record.Profile != "test" {
+		t.Fatalf("record = %+v", record)
+	}
+	before, ok := s.Frozen(*record)
+	if !ok || before.Profile != "test" {
+		t.Fatalf("frozen before change = %+v ok=%t", before, ok)
+	}
+
+	s.SetProfile("other")
+	if got := s.Profile(); got != "other" {
+		t.Fatalf("profile after SetProfile = %q", got)
+	}
+
+	// A pending request keeps the profile it was frozen with, so its
+	// invocation hash and approved argv do not change underneath the human.
+	after, ok := s.Frozen(*record)
+	if !ok {
+		t.Fatal("frozen request became unreadable after a profile change")
+	}
+	if after.Profile != "test" {
+		t.Fatalf("frozen profile after change = %q, want test", after.Profile)
+	}
+	if got, want := InvocationHash(created.ID, after.Steps, after.Mode, after.Profile, true),
+		InvocationHash(created.ID, before.Steps, before.Mode, before.Profile, true); got != want {
+		t.Fatalf("invocation hash changed: %s != %s", got, want)
+	}
+
+	// New requests use the new default.
+	second := createOK(t, s, cwd, jsonDoc(t, nil))
+	if got := s.Request(second.ID).Profile; got != "other" {
+		t.Fatalf("new request profile = %q, want other", got)
+	}
+}
+
 func TestApprovalIsSingleUse(t *testing.T) {
 	s := newStore(t)
 	cwd := t.TempDir()

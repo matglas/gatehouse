@@ -90,10 +90,12 @@ those grants, socket permissions, and exit codes are in
 5. File the smoke request: `gatehouse request examples/smoke.yaml`, then approve
    it in the UI with Touch ID or the shared passphrase. The confirm page shows
    the matching local helper command.
-6. For remote use, bind a private-network address:
-   `HOST=<zerotier-ip> gatehouse serve`. Sign in at that address with the shared
-   passphrase, then re-enter it for each execution approval; a login session
-   alone never authorizes execution.
+6. For remote use, bind a private-network address on the loopback-only
+   `http://localhost:<port>/config` page (or start with `HOST=<zerotier-ip>
+   gatehouse serve`). Sign in at that address with the shared passphrase, then
+   re-enter it for each execution approval; a login session alone never
+   authorizes execution. `/config` also changes the default nono profile; the
+   supervisor restarts only the UI for an address change.
 
 Remote login and exposure: [docs/REMOTE-LOGIN.md](docs/REMOTE-LOGIN.md). Touch ID
 and passphrase details: [docs/LOCAL-TOUCH.md](docs/LOCAL-TOUCH.md).
@@ -132,7 +134,9 @@ serves a compact mobile inbox under `/m`. See
 ## Security model
 
 - **Loopback is unauthenticated.** `localhost` and `127.0.0.1` need no UI login;
-  the trust boundary is the Unix user.
+  the trust boundary is the Unix user. The loopback-only `/config` page can
+  change the listen address and default nono profile; it is never reachable from
+  a remote session, and an address change also requires the shared passphrase.
 - **Remote needs a login.** A non-loopback peer requires the shared passphrase
   before the UI renders. A session lasts 12 hours and authorizes viewing, not
   execution. Remotely, every execution approval still needs the shared

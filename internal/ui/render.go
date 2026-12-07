@@ -154,6 +154,28 @@ type pageData struct {
 	PassphraseSetupError    string
 	PassphraseSetupCodePath string
 	PassphraseMinLength     int
+
+	// Loopback-only configuration page.
+	ConfigPath          string
+	ConfigHost          string
+	ConfigPort          string
+	ConfigProfile       string
+	ConfigProfiles      []string
+	ConfigHostSource    string
+	ConfigPortSource    string
+	ConfigProfileSource string
+	ConfigBoundAddr     string
+	ConfigSavedHost     string
+	ConfigSavedPort     string
+	ConfigMismatch      bool
+	ConfigNotice        string
+	ConfigError         string
+	ConfigDev           bool
+	ConfigNonLoopback   bool
+	ConfigPassphrase    bool
+	ConfigApplied       bool
+	ConfigOldAddr       string
+	ConfigNewURL        string
 }
 
 func templateFuncs() template.FuncMap {

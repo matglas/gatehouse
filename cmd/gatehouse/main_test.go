@@ -13,7 +13,19 @@ import (
 	"github.com/matglas/gatehouse/internal/core"
 )
 
+// isolateStateRoot points the process-wide state root at a temp dir so open
+// does not read the developer's real config.json.
+func isolateStateRoot(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	old := core.Root
+	core.Root = dir
+	t.Cleanup(func() { core.Root = old })
+	return dir
+}
+
 func TestOpenCommandDefaultPort(t *testing.T) {
+	isolateStateRoot(t)
 	t.Setenv("PORT", "")
 	var stdout, stderr bytes.Buffer
 	var opened string
@@ -36,6 +48,7 @@ func TestOpenCommandDefaultPort(t *testing.T) {
 }
 
 func TestOpenCommandCustomPort(t *testing.T) {
+	isolateStateRoot(t)
 	t.Setenv("PORT", "4199")
 	var stdout, stderr bytes.Buffer
 	var opened string
@@ -52,6 +65,7 @@ func TestOpenCommandCustomPort(t *testing.T) {
 }
 
 func TestOpenCommandPortZero(t *testing.T) {
+	isolateStateRoot(t)
 	t.Setenv("PORT", "0")
 	var stdout, stderr bytes.Buffer
 	called := false
@@ -74,6 +88,7 @@ func TestOpenCommandPortZero(t *testing.T) {
 }
 
 func TestOpenCommandInvalidPort(t *testing.T) {
+	isolateStateRoot(t)
 	t.Setenv("PORT", "nope")
 	var stdout, stderr bytes.Buffer
 	code := openCommandWith(nil, &stdout, &stderr, func(string, ...string) error { return nil })
@@ -83,6 +98,7 @@ func TestOpenCommandInvalidPort(t *testing.T) {
 }
 
 func TestOpenCommandOpenerFailureStillPrintsURL(t *testing.T) {
+	isolateStateRoot(t)
 	t.Setenv("PORT", "4137")
 	var stdout, stderr bytes.Buffer
 	code := openCommandWith(nil, &stdout, &stderr, func(string, ...string) error {
@@ -100,6 +116,7 @@ func TestOpenCommandOpenerFailureStillPrintsURL(t *testing.T) {
 }
 
 func TestOpenCommandRejectsArguments(t *testing.T) {
+	isolateStateRoot(t)
 	t.Setenv("PORT", "")
 	var stdout, stderr bytes.Buffer
 	if code := openCommandWith([]string{"extra"}, &stdout, &stderr, func(string, ...string) error { return nil }); code == 0 {

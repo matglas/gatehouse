@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -599,6 +600,87 @@ func TestDecisionCSRF(t *testing.T) {
 	if state := stateOf(t, value); state != "needs_you" {
 		t.Fatalf("state after refused CSRF = %q, want needs_you", state)
 	}
+}
+
+func TestConfigFileOverridesEnvListenAddress(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	socket := filepath.Join(dir, "ui.sock")
+	shimDir := filepath.Join(dir, "shim")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatalf("create shim dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(shimDir, "nono"), []byte(nonoShim), 0o755); err != nil {
+		t.Fatalf("write nono shim: %v", err)
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatalf("create state dir: %v", err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("free port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	configPath := filepath.Join(state, "config.json")
+	body := fmt.Sprintf(`{"host":"127.0.0.1","port":%d,"profile":"e2e-config-profile"}`+"\n", port)
+	if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cmd := exec.Command(binPath, "serve", "--dev")
+	cmd.Dir = repoRoot
+	cmd.Env = childEnv(state, socket, shimDir, "e2e-config-file")
+	stdout := &lockedBuffer{}
+	stderr := &lockedBuffer{}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start serve: %v", err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process == nil {
+			return
+		}
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	})
+
+	want := fmt.Sprintf("gatehouse → http://127.0.0.1:%d", port)
+	waitUntil(t, 20*time.Second, func() bool {
+		return strings.Contains(stdout.String(), want)
+	}, stderr.String)
+	// Config wins over the PORT=0/HOST=127.0.0.1 environment, and the startup
+	// line names the config file as the profile source.
+	wantLog := "profile e2e-config-profile (config)"
+	waitUntil(t, 5*time.Second, func() bool {
+		return strings.Contains(stderr.String(), wantLog)
+	}, stderr.String)
+
+	if raw, err := os.ReadFile(configPath); err != nil || !strings.Contains(string(raw), `"port"`) {
+		t.Fatalf("startup rewrote the config file: %v\n%s", err, raw)
+	}
+}
+
+func waitUntil(t *testing.T, d time.Duration, cond func() bool, detail func() string) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("condition not met within %s\nstderr:\n%s", d, detail())
 }
 
 func TestDevRefusesNonLoopbackHost(t *testing.T) {

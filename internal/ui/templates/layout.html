@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
-{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .Running}}<meta http-equiv="refresh" content="5">{{end}}
+{{if .ConfigApplied}}<meta http-equiv="refresh" content="1;url={{.ConfigNewURL}}">{{else if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .Running}}<meta http-equiv="refresh" content="5">{{end}}
 <title>{{.Title}} · gatehouse</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>{{.Style}}</style>
@@ -23,6 +23,7 @@
     <a class="nav {{if eq .Active "inbox"}}on{{end}}" href="/">Inbox<span class="nav-n">{{.Waiting}}</span></a>
     <a class="nav {{if eq .Active "audit"}}on{{end}}" href="/audit">Audit</a>
     <span class="nav off">Runbooks<span class="nav-n">v2</span></span>
+    {{if not .Remote}}<a class="nav {{if eq .Active "config"}}on{{end}}" href="/config">Config</a>{{end}}
     {{if .LoggedIn}}<a class="nav" href="/logout">Log out</a>{{end}}
   </nav>
   <div class="env">

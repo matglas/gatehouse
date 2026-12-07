@@ -21,9 +21,20 @@ All notable changes to gatehouse are documented here. The format follows
   older gap.
 - Journal entries written before the chain are bound by a `journal.genesis`
   record and reported as an explicitly unverified prefix.
+- Loopback-only `/config` page to change the HTTP listening address and the
+  default nono profile. Address changes require the shared passphrase, bind the
+  new listener before teardown when possible, and restart only the UI through
+  the supervisor; profile changes apply to new requests immediately.
+- `$GATEHOUSE_STATE/config.json` (mode `0600`) as a sparse overlay for `host`,
+  `port`, and `profile`. It takes precedence over `HOST`, `PORT`, and
+  `GATEHOUSE_PROFILE`, so a launchd restart keeps the values saved from the page.
 
 ### Changed
 
+- The supervisor restarts a component immediately, without backoff, when it
+  returns a restart request. Ordinary failures keep exponential backoff.
+- Requests keep the nono profile they were frozen with. Changing the default
+  profile no longer changes the re-rendered invocation of a pending request.
 - `gatehouse admin drop` no longer rewrites `journal.jsonl` and no longer writes
   `journal.redactions.jsonl`. It removes requests, statuses, decisions, outputs,
   leases, and profile drafts; journal entries stay until retention folds them.
@@ -32,6 +43,10 @@ All notable changes to gatehouse are documented here. The format follows
 
 ### Security
 
+- `/config` is loopback only even for an authenticated remote session, is CSRF
+  protected, and requires the shared passphrase for any host or port change.
+  Failed attempts are rate limited. If the saved address cannot bind, the
+  previous listener keeps serving instead of taking the UI down.
 - The journal now detects edits, reordering, mid-file deletion, and tail
   truncation locally. It is not signed and has no external witness, and it is
   not a compliance or non-repudiation artifact.

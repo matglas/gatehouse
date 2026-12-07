@@ -6,6 +6,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -17,6 +18,19 @@ type Component interface {
 	Name() string
 	Run(ctx context.Context) error
 	Shutdown(ctx context.Context) error
+}
+
+// restartRequested is implemented by a component error that asks for an
+// immediate restart instead of exponential backoff, for example after applying
+// a listen-address change. Components do not import this package; they only
+// expose the method.
+type restartRequested interface {
+	RestartRequested() bool
+}
+
+func wantsRestart(err error) bool {
+	var rr restartRequested
+	return errors.As(err, &rr) && rr.RestartRequested()
 }
 
 const (
@@ -130,6 +144,14 @@ func (s *Supervisor) supervise(ctx context.Context, c Component) {
 		err := runOnce(ctx, c)
 		if ctx.Err() != nil {
 			return
+		}
+
+		// A restart request is an expected handoff, not a failure: reset the
+		// backoff and start again immediately.
+		if wantsRestart(err) {
+			s.logf("%s: restart requested; restarting now", c.Name())
+			backoff = s.minBackoff()
+			continue
 		}
 
 		if time.Since(started) >= restartResetAfter {
