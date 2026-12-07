@@ -62,12 +62,13 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	host := config.NormalizeHost(r.PostForm.Get("host"))
+	hostRaw := r.PostForm.Get("host")
 	portRaw := strings.TrimSpace(r.PostForm.Get("port"))
 	profile := strings.TrimSpace(r.PostForm.Get("profile"))
 	secret := r.PostForm.Get("passphrase")
 
-	if err := config.ValidateHost(host); err != nil {
+	hosts, err := config.NormalizeHosts(hostRaw)
+	if err != nil {
 		s.handleConfigPage(w, r, http.StatusBadRequest, "Host: "+err.Error()+".")
 		return
 	}
@@ -90,15 +91,15 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 			profile, core.HomeShort(s.cfg.ProfileDir)))
 		return
 	}
-	if s.cfg.Dev && !config.IsLoopback(host) {
+	if s.cfg.Dev && !config.AllLoopback(hosts) {
 		s.handleConfigPage(w, r, http.StatusBadRequest,
 			"Dev mode refuses a non-loopback host; use 127.0.0.1, ::1, or localhost.")
 		return
 	}
 
-	curHost, curPort := s.listenAddr()
+	curHosts, curPort := s.listenHosts()
 	curProfile := s.store.Profile()
-	addrChanged := host != curHost || port != curPort
+	addrChanged := !sameHosts(hosts, curHosts) || port != curPort
 	profileChanged := profile != curProfile
 	if !addrChanged && !profileChanged {
 		redirect(w, "/config", "no changes")
@@ -131,25 +132,25 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 
 	var pending *pendingListeners
 	if addrChanged {
-		pending, err = prebindListeners(host, port)
+		pending, err = prebindListeners(hosts, port)
 		if err != nil {
 			// A same-port host change overlaps the live listener, so it cannot
 			// be pre-bound. start() binds it after the old generation closes
-			// and falls back to the previous address if that bind fails.
+			// and falls back to the previous address set if that bind fails.
 			if port == curPort && errors.Is(err, syscall.EADDRINUSE) {
-				log.Printf("gatehouse: config: cannot pre-bind %s (%v); will bind after restart", net.JoinHostPort(host, strconv.Itoa(port)), err)
+				log.Printf("gatehouse: config: cannot pre-bind %s (%v); will bind after restart", hostListAddr(hosts, port), err)
 				pending = nil
 			} else {
 				s.handleConfigPage(w, r, http.StatusConflict, fmt.Sprintf(
 					"Cannot listen on %s: %v. Nothing was changed.",
-					net.JoinHostPort(host, strconv.Itoa(port)), err))
+					hostListAddr(hosts, port), err))
 				return
 			}
 		}
 	}
 
 	root := s.store.Paths().Root
-	if err := config.Write(root, config.NewFile(host, port, profile)); err != nil {
+	if err := config.Write(root, config.NewFile(strings.Join(hosts, ","), port, profile)); err != nil {
 		pending.close()
 		log.Printf("gatehouse: config: save: %v", err)
 		s.handleConfigPage(w, r, http.StatusInternalServerError,
@@ -160,7 +161,7 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	if profileChanged {
 		s.store.SetProfile(profile)
 	}
-	s.journalConfigChange(curHost, curPort, curProfile, host, port, profile)
+	s.journalConfigChange(curHosts, curPort, curProfile, hosts, port, profile)
 
 	if !addrChanged {
 		redirect(w, "/config", "default nono profile updated to "+profile)
@@ -176,13 +177,13 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.setListenAddr(host, port)
+	s.setListenHosts(hosts, port)
 	s.stashPending(pending)
 
 	data := s.configPageData(r)
 	data.ConfigApplied = true
-	data.ConfigOldAddr = displayListenAddr(curHost, curPort)
-	data.ConfigNewURL = "http://" + net.JoinHostPort(browsableHost(host), strconv.Itoa(port)) + "/config"
+	data.ConfigOldAddr = hostListAddr(curHosts, curPort)
+	data.ConfigNewURL = "http://" + net.JoinHostPort(browsableHost(hosts[0]), strconv.Itoa(port)) + "/config"
 	s.render(w, http.StatusOK, "config.html", data)
 
 	if !s.requestRestart(st) {
@@ -194,16 +195,16 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 // saved overlay.
 func (s *Server) configPageData(r *http.Request) pageData {
 	root := s.store.Paths().Root
-	host, port := s.listenAddr()
+	hosts, port := s.listenHosts()
 
 	data := s.basePage(r, "Configuration", "config", cspHTML)
 	data.ConfigPath = core.HomeShort(config.Path(root))
-	data.ConfigHost = host
+	data.ConfigHost = strings.Join(hosts, ",")
 	data.ConfigPort = strconv.Itoa(port)
 	data.ConfigProfile = s.store.Profile()
 	data.ConfigProfiles = s.installedProfiles(data.ConfigProfile)
-	data.ConfigBoundAddr = s.Addr()
-	data.ConfigNonLoopback = !config.IsLoopback(host)
+	data.ConfigBoundAddr = strings.Join(s.Addrs(), ", ")
+	data.ConfigNonLoopback = !config.AllLoopback(hosts)
 	data.ConfigDev = s.cfg.Dev
 	data.ConfigPassphrase = s.passphraseEnrolled()
 
@@ -226,16 +227,14 @@ func (s *Server) configPageData(r *http.Request) pageData {
 	data.ConfigPortSource = sourceLabel(resolved.PortSource)
 	data.ConfigProfileSource = sourceLabel(resolved.ProfileSource)
 
-	savedHost, savedPort := resolved.Host, resolved.Port
-	if saved.Host != "" {
-		savedHost = saved.Host
-	}
+	savedHosts := resolved.Hosts
+	savedPort := resolved.Port
 	if saved.Port != nil {
 		savedPort = *saved.Port
 	}
-	data.ConfigSavedHost = savedHost
+	data.ConfigSavedHost = strings.Join(savedHosts, ",")
 	data.ConfigSavedPort = strconv.Itoa(savedPort)
-	data.ConfigMismatch = savedHost != host || savedPort != port
+	data.ConfigMismatch = !sameHosts(savedHosts, hosts) || savedPort != port
 	return data
 }
 
@@ -267,12 +266,12 @@ func (s *Server) profileInstalled(name string) bool {
 	return false
 }
 
-func (s *Server) journalConfigChange(oldHost string, oldPort int, oldProfile, host string, port int, profile string) {
+func (s *Server) journalConfigChange(oldHosts []string, oldPort int, oldProfile string, hosts []string, port int, profile string) {
 	payload := make(map[string]any)
-	if oldHost != host || oldPort != port {
+	if !sameHosts(oldHosts, hosts) || oldPort != port {
 		payload["listen"] = map[string]any{
-			"from": net.JoinHostPort(oldHost, strconv.Itoa(oldPort)),
-			"to":   net.JoinHostPort(host, strconv.Itoa(port)),
+			"from": hostListAddr(oldHosts, oldPort),
+			"to":   hostListAddr(hosts, port),
 		}
 	}
 	if oldProfile != profile {
@@ -291,27 +290,15 @@ func (s *Server) journalConfigChange(oldHost string, oldPort int, oldProfile, ho
 	}
 }
 
-// prebindListeners proves the new address is bindable before the current
-// generation is torn down. For a non-loopback host it also binds the loopback
-// companion the running server would create.
-func prebindListeners(host string, port int) (*pendingListeners, error) {
-	primary, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+// prebindListeners proves the new address set is bindable before the current
+// generation is torn down. It includes the loopback companion the running
+// server would create for a non-loopback-only set.
+func prebindListeners(hosts []string, port int) (*pendingListeners, error) {
+	listeners, err := bindAll(withLoopbackCompanion(hosts), port)
 	if err != nil {
 		return nil, err
 	}
-	p := &pendingListeners{host: host, port: port, primary: primary}
-	if hostNeedsLoopback(host) {
-		_, actual, splitErr := net.SplitHostPort(primary.Addr().String())
-		if splitErr == nil {
-			loop, loopErr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", actual))
-			if loopErr != nil {
-				log.Printf("gatehouse: config: loopback companion on 127.0.0.1:%s failed: %v", actual, loopErr)
-			} else {
-				p.loopback = loop
-			}
-		}
-	}
-	return p, nil
+	return &pendingListeners{hosts: hosts, port: port, listeners: listeners}, nil
 }
 
 func sourceLabel(src config.Source) string {
@@ -334,10 +321,14 @@ func browsableHost(host string) string {
 	return config.NormalizeHost(host)
 }
 
-func displayListenAddr(host string, port int) string {
-	switch config.NormalizeHost(host) {
-	case "", "0.0.0.0", "::":
-		host = "127.0.0.1"
+func hostListAddr(hosts []string, port int) string {
+	if len(hosts) == 1 {
+		host := hosts[0]
+		switch host {
+		case "", "0.0.0.0", "::":
+			host = "127.0.0.1"
+		}
+		return net.JoinHostPort(host, strconv.Itoa(port))
 	}
-	return net.JoinHostPort(host, strconv.Itoa(port))
+	return strings.Join(hosts, ",") + ":" + strconv.Itoa(port)
 }

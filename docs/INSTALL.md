@@ -277,7 +277,7 @@ would undo every change made from the page on the next restart.
 | `GATEHOUSE_SOCKET` | `$GATEHOUSE_STATE/ui.sock` | serve, CLI | Unix socket path. Must match. |
 | `GATEHOUSE_PROFILE` | `default` | serve | nono profile for `sandboxed` steps and profile-sha preconditions. |
 | `PORT` | `4137` | serve | HTTP listen port. |
-| `HOST` | `127.0.0.1` | serve | HTTP bind address. A non-loopback value also opens a loopback listener on the same port. |
+| `HOST` | `127.0.0.1` | serve | HTTP bind address or a comma/space-separated list of addresses. Every address uses `PORT`. A non-loopback-only list also opens a loopback listener on the same port. List a wildcard alone. |
 | `GATEHOUSE_USER` | `$USER` | serve | Approval actor label written to decisions and the journal. The local proof (or passkey) is the authentication boundary; the label is not separately authenticated. |
 | `GATEHOUSE_DEV` | — | serve | `1`/`true`/`yes`/`on` enables dev mode (same as `serve --dev`). Refuses non-loopback `HOST`; disables the proof requirement for execution approvals and relaxes the journal retention floor for tests. |
 | `GATEHOUSE_JOURNAL_CHECKPOINT_EVERY` | `1000` | serve, journal | Entries per Merkle checkpoint run. |
@@ -300,8 +300,10 @@ reinstalling the service. It is served by the same supervisor process.
   valid remote session. The nav link is hidden for remote requests.
 - **CSRF protected.** The form carries the same per-process token as every
   other state-changing page.
-- **Address changes need the shared passphrase.** A host or port change is a
-  deliberate exposure decision, so it also requires the shared passphrase
+- **Address changes need the shared passphrase.** The host field accepts a
+  comma- or space-separated list (for example
+  `127.0.0.1,192.168.192.101`); every address shares the port. A host or port
+  change is a deliberate exposure decision, so it also requires the shared passphrase
   enrolled with `gatehouse-passphrase set` (the same secret used for remote
   login and execution approval). If no passphrase is enrolled, the page refuses
   the change and says how to set one. Attempts are rate limited.
@@ -450,7 +452,8 @@ nothing in this repository is added to nono's profile directory.
 ## Exposure
 
 The UI binds loopback by default. Binding a ZeroTier or LAN address is possible
-with `HOST=...` or from the loopback-only `/config` page, but there is no HTTPS.
+with `HOST=...` (one or more addresses) or from the loopback-only `/config`
+page, but there is no HTTPS.
 A remote peer must log in with the shared passphrase, and every execution
 response requires re-entering that passphrase for the single approval. Touch ID
 and WebAuthn stay local. Treat wider binding as a deliberate risk, not a feature:

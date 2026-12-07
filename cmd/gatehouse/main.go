@@ -38,8 +38,8 @@ const usage = `gatehouse — ask a human, once
   gatehouse serve [--dev] [--open-if-unconfigured]
       Start the UI (HTTP + Unix socket) and the executor in one process.
       The listening address and default nono profile come from
-      $GATEHOUSE_STATE/config.json, then HOST/PORT/GATEHOUSE_PROFILE; change
-      them on the loopback-only /config page.
+      $GATEHOUSE_STATE/config.json, then HOST/PORT/GATEHOUSE_PROFILE; HOST may
+      be a comma-separated list. Change them on the loopback-only /config page.
       --dev (or GATEHOUSE_DEV=1) permits the local-confirm checkbox instead of
       WebAuthn proof for dangerous approvals and refuses a non-loopback HOST.
       Only use it with temp state; never for production approvals.
@@ -138,9 +138,8 @@ func serve(args []string) int {
 		fmt.Fprintf(os.Stderr, "gatehouse: %v\n", err)
 		return 1
 	}
-	host := settings.Host
-	if dev && !config.IsLoopback(host) {
-		fmt.Fprintf(os.Stderr, "gatehouse: --dev refuses non-loopback HOST %q; use 127.0.0.1, ::1, or localhost\n", host)
+	if dev && !config.AllLoopback(settings.Hosts) {
+		fmt.Fprintf(os.Stderr, "gatehouse: --dev refuses non-loopback HOST %q; use loopback hosts only\n", settings.Host)
 		return 1
 	}
 
@@ -162,7 +161,7 @@ func serve(args []string) int {
 			fmt.Sprintf(format, args...))
 	}
 	logf("config: host %s (%s) · port %d (%s) · profile %s (%s)",
-		host, settings.HostSource, port, settings.PortSource, settings.Profile, settings.ProfileSource)
+		settings.Host, settings.HostSource, port, settings.PortSource, settings.Profile, settings.ProfileSource)
 	if !profileInstalled(settings.Profile) {
 		logf("WARNING: nono profile %q is not installed under %s; sandboxed steps will fail until it exists",
 			settings.Profile, core.HomeShort(config.ProfileDir(core.Home)))
@@ -172,7 +171,7 @@ func serve(args []string) int {
 	}
 
 	uiServer := ui.New(store, ui.Config{
-		Host:       host,
+		Hosts:      settings.Hosts,
 		Port:       port,
 		User:       user,
 		SocketPath: core.Socket,
@@ -203,7 +202,17 @@ func serve(args []string) int {
 		return 1
 	}
 
-	fmt.Fprintf(os.Stdout, "gatehouse → http://%s\n", displayAddr(uiServer.Addr()))
+	addrs := uiServer.Addrs()
+	if len(addrs) == 0 {
+		addrs = []string{uiServer.Addr()}
+	}
+	for i, addr := range addrs {
+		if i == 0 {
+			fmt.Fprintf(os.Stdout, "gatehouse → http://%s\n", displayAddr(addr))
+			continue
+		}
+		fmt.Fprintf(os.Stdout, "           + http://%s\n", displayAddr(addr))
+	}
 	fmt.Fprintf(os.Stdout, "socket → %s\n", uiServer.SocketPath())
 	fmt.Fprintln(os.Stdout, "executor → running (single supervised process)")
 	if dev {
@@ -462,7 +471,8 @@ const serviceUsage = `gatehouse service — macOS launchd LaunchAgent
       outside nono and starts at login.
       --dry-run, --print   Print the plist and launchctl commands; write nothing.
       --force              Overwrite an existing plist.
-      --host HOST          HOST for the service (default: current value/127.0.0.1).
+      --host HOST          HOST for the service; a comma-separated list is allowed
+                           (default: current value/127.0.0.1).
       --port PORT          PORT for the service (default: current value/4137).
       --profile NAME       GATEHOUSE_PROFILE (default: current value/default).
       --state DIR          GATEHOUSE_STATE (default: current value).
@@ -504,7 +514,7 @@ func serviceInstall(args []string) int {
 	dryRun := fs.Bool("dry-run", false, "print the plist and commands without writing or loading")
 	printOnly := fs.Bool("print", false, "print the plist and commands without writing or loading")
 	fs.BoolVar(&opts.Force, "force", false, "overwrite an existing plist")
-	fs.StringVar(&opts.Host, "host", "", "HOST for the service")
+	fs.StringVar(&opts.Host, "host", "", "HOST for the service (comma-separated list allowed)")
 	fs.StringVar(&opts.Port, "port", "", "PORT for the service")
 	fs.StringVar(&opts.Profile, "profile", "", "GATEHOUSE_PROFILE for the service")
 	fs.StringVar(&opts.State, "state", "", "GATEHOUSE_STATE for the service")

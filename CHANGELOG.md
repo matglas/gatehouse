@@ -28,6 +28,9 @@ All notable changes to gatehouse are documented here. The format follows
 - `$GATEHOUSE_STATE/config.json` (mode `0600`) as a sparse overlay for `host`,
   `port`, and `profile`. It takes precedence over `HOST`, `PORT`, and
   `GATEHOUSE_PROFILE`, so a launchd restart keeps the values saved from the page.
+- The host value accepts a comma- or space-separated list of listen addresses.
+  Every address shares the port; a non-loopback-only list still gets a loopback
+  companion so `/config` stays reachable.
 
 ### Changed
 

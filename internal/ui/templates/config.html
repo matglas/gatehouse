@@ -40,7 +40,7 @@
   <form method="post" action="/config">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="config-grid">
-      <label class="field"><span>Host</span>
+      <label class="field"><span>Host(s)</span>
         <input name="host" value="{{.ConfigHost}}" autocomplete="off" autocapitalize="off" spellcheck="false" required>
       </label>
       <label class="field"><span>Port</span>
@@ -52,7 +52,7 @@
         </select>
       </label>
     </div>
-    <p class="fine">Host must be an IP literal, <span class="mono">localhost</span>, or a wildcard (<span class="mono">0.0.0.0</span>, <span class="mono">::</span>). Port 0 is refused because an ephemeral port cannot be reopened. {{if .ConfigDev}}Dev mode refuses a non-loopback host.{{end}}</p>
+    <p class="fine">Comma- or space-separate IP literals and <span class="mono">localhost</span>; list one wildcard (<span class="mono">0.0.0.0</span> or <span class="mono">::</span>) alone. Every address uses the same port. A non-loopback-only list also gets <span class="mono">127.0.0.1</span> on that port so this page stays reachable. Port 0 is refused because an ephemeral port cannot be reopened. {{if .ConfigDev}}Dev mode refuses a non-loopback host.{{end}}</p>
 
     {{if .ConfigPassphrase}}
     <label class="field"><span>Shared passphrase · only to change the address</span>

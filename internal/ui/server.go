@@ -29,8 +29,11 @@ import (
 
 // Config controls the HTTP and socket listeners.
 type Config struct {
-	// Host and Port are the initial listen address. The loopback-only /config
-	// page may change them at runtime; the live values are inside Server.
+	// Hosts and Port are the initial listen address. Host is a single
+	// comma-separated value kept for callers that predate Hosts. The
+	// loopback-only /config page may change the list at runtime; the live
+	// values are inside Server.
+	Hosts      []string
 	Host       string
 	Port       int
 	User       string
@@ -68,6 +71,7 @@ type runState struct {
 	servers  []*http.Server
 	socketLn net.Listener
 	addr     string
+	addrs    []string
 
 	stopping bool
 	stopped  bool
@@ -92,13 +96,13 @@ type Server struct {
 	// The listen address is mutable: the loopback-only /config page may change
 	// it. Dev, User, SocketPath, and HelperDir are fixed for the process.
 	listenMu sync.Mutex
-	host     string
+	hosts    []string
 	port     int
-	// lastGood is the last address that actually bound; bindWarn explains a
-	// fallback after a saved address failed to bind.
-	lastGoodHost string
-	lastGoodPort int
-	bindWarn     string
+	// lastGood is the last address set that actually bound; bindWarn explains
+	// a fallback after a saved address failed to bind.
+	lastGoodHosts []string
+	lastGoodPort  int
+	bindWarn      string
 
 	// pending holds listeners bound before a restart handoff so a bad address
 	// or an occupied port cannot leave the human without a UI.
@@ -157,18 +161,20 @@ type Server struct {
 // New builds a UI server over store. Zero values in cfg fall back to the same
 // defaults as the TypeScript app.
 func New(store *core.Store, cfg Config) *Server {
-	// Accept the bracketed IPv6 host form used by some env files.
-	if strings.HasPrefix(cfg.Host, "[") && strings.HasSuffix(cfg.Host, "]") {
-		cfg.Host = cfg.Host[1 : len(cfg.Host)-1]
-	}
 	// A wholly zero Config keeps the historical default port. An explicit
 	// host/socket with Port 0 asks the kernel for an ephemeral port.
-	if cfg.Host == "" && cfg.Port == 0 && cfg.SocketPath == "" {
+	if len(cfg.Hosts) == 0 && cfg.Host == "" && cfg.Port == 0 && cfg.SocketPath == "" {
 		cfg.Port = 4137
 	}
-	if cfg.Host == "" {
-		cfg.Host = "127.0.0.1"
+	hosts := cfg.Hosts
+	if len(hosts) == 0 {
+		hosts = config.SplitHosts(cfg.Host)
 	}
+	if len(hosts) == 0 {
+		hosts = []string{"127.0.0.1"}
+	}
+	cfg.Hosts = hosts
+	cfg.Host = strings.Join(hosts, ",")
 	if cfg.User == "" {
 		cfg.User = os.Getenv("GATEHOUSE_USER")
 		if cfg.User == "" {
@@ -193,7 +199,7 @@ func New(store *core.Store, cfg Config) *Server {
 		store:          store,
 		cfg:            cfg,
 		csrf:           newCSRFToken(),
-		host:           cfg.Host,
+		hosts:          cfg.Hosts,
 		port:           cfg.Port,
 		cur:            newRunState(),
 		rate:           make(map[string][]time.Time),
@@ -221,26 +227,46 @@ func (s *Server) Ready() <-chan struct{} {
 	return s.cur.ready
 }
 
-// Addr is the actual primary HTTP address after Ready (host:port).
+// Addr is the first actual HTTP address after Ready (host:port).
 func (s *Server) Addr() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.cur.addrs) > 0 {
+		return s.cur.addrs[0]
+	}
 	return s.cur.addr
+}
+
+// Addrs is every actual HTTP address bound for the current generation.
+func (s *Server) Addrs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.cur.addrs...)
 }
 
 // SocketPath is the Unix socket the RPC listener uses.
 func (s *Server) SocketPath() string { return s.cfg.SocketPath }
 
-// listenAddr returns the current listen address.
-func (s *Server) listenAddr() (string, int) {
+// listenHosts returns the current listen host list and port.
+func (s *Server) listenHosts() ([]string, int) {
 	s.listenMu.Lock()
 	defer s.listenMu.Unlock()
-	return s.host, s.port
+	return append([]string(nil), s.hosts...), s.port
 }
 
-func (s *Server) setListenAddr(host string, port int) {
+// listenAddr returns the first host and the current port.
+func (s *Server) listenAddr() (string, int) {
+	hosts, port := s.listenHosts()
+	if len(hosts) == 0 {
+		return "", port
+	}
+	return hosts[0], port
+}
+
+func (s *Server) setListenHosts(hosts []string, port int) {
 	s.listenMu.Lock()
-	s.host, s.port = host, port
+	s.hosts = append([]string(nil), hosts...)
+	s.port = port
 	s.listenMu.Unlock()
 }
 
@@ -281,22 +307,21 @@ func (s *Server) currentRun() *runState {
 // pendingListeners are bound but not yet serving. start adopts them for the
 // next generation when the address still matches.
 type pendingListeners struct {
-	host     string
-	port     int
-	primary  net.Listener
-	loopback net.Listener
+	hosts     []string
+	port      int
+	listeners []net.Listener
 }
 
 func (p *pendingListeners) close() {
 	if p == nil {
 		return
 	}
-	if p.primary != nil {
-		_ = p.primary.Close()
+	for _, ln := range p.listeners {
+		if ln != nil {
+			_ = ln.Close()
+		}
 	}
-	if p.loopback != nil {
-		_ = p.loopback.Close()
-	}
+	p.listeners = nil
 }
 
 // stashPending installs p for the next start. Any earlier pending set is
@@ -309,9 +334,9 @@ func (s *Server) stashPending(p *pendingListeners) {
 	old.close()
 }
 
-// takePending adopts listeners bound for exactly host:port. A mismatch closes
+// takePending adopts listeners bound for exactly hosts:port. A mismatch closes
 // them and returns nil so start binds normally.
-func (s *Server) takePending(host string, port int) *pendingListeners {
+func (s *Server) takePending(hosts []string, port int) *pendingListeners {
 	s.pendingMu.Lock()
 	p := s.pending
 	s.pending = nil
@@ -319,7 +344,7 @@ func (s *Server) takePending(host string, port int) *pendingListeners {
 	if p == nil {
 		return nil
 	}
-	if p.host != host || p.port != port {
+	if p.port != port || !sameHosts(p.hosts, hosts) {
 		p.close()
 		return nil
 	}
@@ -402,10 +427,11 @@ func (s *Server) start(st *runState) error {
 		return errRunStopped
 	}
 
-	host, port := s.listenAddr()
-	// Listeners bound by a config change are adopted here so the address is
+	hosts, port := s.listenHosts()
+	effective := withLoopbackCompanion(hosts)
+	// Listeners bound by a config change are adopted here so the address set is
 	// already proven bindable before the old generation was torn down.
-	pending := s.takePending(host, port)
+	pending := s.takePending(hosts, port)
 	defer func() { pending.close() }()
 
 	sockLn, err := s.listenSocket()
@@ -422,85 +448,72 @@ func (s *Server) start(st *runState) error {
 	s.mu.Unlock()
 	go s.acceptLoop(sockLn)
 
-	var primary net.Listener
+	var listeners []net.Listener
 	var fallbackMsg string
-	if pending != nil && pending.primary != nil {
-		primary = pending.primary
-		pending.primary = nil
+	if pending != nil && len(pending.listeners) > 0 {
+		listeners = pending.listeners
+		pending.listeners = nil
 	} else {
-		primary, err = net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		listeners, err = bindAll(effective, port)
 		if err != nil {
-			// A saved address that cannot bind (or a same-port host change
+			// A saved address set that cannot bind (or a same-port host change
 			// that could not be pre-bound) must not leave the human without a
-			// UI. Stay on the last address that worked and say so on /config.
-			if fb, fbHost, fbPort, ok := s.bindFallback(host, port); ok {
+			// UI. Stay on the last set that worked and say so on /config.
+			if fb, fbHosts, fbPort, ok := s.bindFallback(hosts, port); ok {
 				fallbackMsg = fmt.Sprintf(
-					"The saved listen address %s could not be bound (%v); still serving %s.",
-					net.JoinHostPort(host, strconv.Itoa(port)), err,
-					net.JoinHostPort(fbHost, strconv.Itoa(fbPort)))
+					"The saved listen address %s:%d could not be bound (%v); still serving %s:%d.",
+					strings.Join(hosts, ","), port, err,
+					strings.Join(fbHosts, ","), fbPort)
 				log.Printf("gatehouse: %s", fallbackMsg)
-				primary = fb
-				host, port = fbHost, fbPort
-				s.setListenAddr(fbHost, fbPort)
+				listeners = fb
+				hosts, port = fbHosts, fbPort
+				s.setListenHosts(fbHosts, fbPort)
 				err = nil
 			}
 		}
 		if err != nil {
 			_ = sockLn.Close()
 			_ = os.Remove(s.cfg.SocketPath)
-			return fmt.Errorf("ui: http listen %s:%d: %w", host, port, err)
+			return fmt.Errorf("ui: http listen %s:%d: %w", strings.Join(hosts, ","), port, err)
 		}
 	}
 	if !s.stateLive(st) {
-		_ = primary.Close()
+		closeListeners(listeners)
 		return errRunStopped
 	}
 
+	// An ephemeral bind (PORT=0) becomes one concrete port shared by the set.
+	if len(listeners) > 0 && port == 0 {
+		if _, actual, splitErr := net.SplitHostPort(listeners[0].Addr().String()); splitErr == nil {
+			if n, convErr := strconv.Atoi(actual); convErr == nil {
+				port = n
+				s.setListenHosts(hosts, port)
+			}
+		}
+	}
+
+	addrs := make([]string, 0, len(listeners))
+	for _, ln := range listeners {
+		if !s.addServer(st, ln) {
+			closeListeners(listeners)
+			return errRunStopped
+		}
+		addrs = append(addrs, ln.Addr().String())
+	}
 	s.mu.Lock()
-	st.addr = primary.Addr().String()
+	st.addrs = addrs
+	st.addr = ""
+	if len(addrs) > 0 {
+		st.addr = addrs[0]
+	}
 	s.mu.Unlock()
-	// An ephemeral bind (PORT=0) becomes a concrete port. Record it so /config
-	// compares against what is actually serving and can persist it.
-	if _, actualPort, splitErr := net.SplitHostPort(primary.Addr().String()); splitErr == nil {
-		if n, convErr := strconv.Atoi(actualPort); convErr == nil && n != port {
-			port = n
-			s.setListenAddr(host, n)
-		}
-	}
-	if !s.addServer(st, primary) {
-		_ = primary.Close()
-		return errRunStopped
-	}
-
-	// A non-loopback primary bind also gets a canonical loopback listener on
-	// the exact same port. Wildcard binds already include loopback.
-	if hostNeedsLoopback(host) {
-		_, actualPort, splitErr := net.SplitHostPort(primary.Addr().String())
-		if splitErr == nil {
-			var loop net.Listener
-			if pending != nil && pending.loopback != nil {
-				loop = pending.loopback
-				pending.loopback = nil
-			} else {
-				loop, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", actualPort))
-				if err != nil {
-					log.Printf("gatehouse: loopback listener on 127.0.0.1:%s failed: %v", actualPort, err)
-				}
-			}
-			if loop != nil {
-				if !s.addServer(st, loop) {
-					_ = loop.Close()
-					return errRunStopped
-				}
-			}
-		}
-	}
 
 	if !s.stateLive(st) {
 		return errRunStopped
 	}
 	s.listenMu.Lock()
-	s.lastGoodHost, s.lastGoodPort = host, port
+	s.lastGoodHosts = append([]string(nil), hosts...)
+	s.lastGoodPort = port
 	s.bindWarn = fallbackMsg
 	s.listenMu.Unlock()
 	if _, err := s.ensureSetupCode(); err != nil {
@@ -514,21 +527,53 @@ func (s *Server) start(st *runState) error {
 	return nil
 }
 
-// bindFallback binds the last address that worked after the requested one
-// failed. It returns false when there is no different known-good address or
-// that address also fails.
-func (s *Server) bindFallback(failedHost string, failedPort int) (net.Listener, string, int, bool) {
+// bindAll binds every host on one port. Port 0 asks the kernel for the first
+// ephemeral port; the rest of the set reuses it.
+func bindAll(hosts []string, port int) ([]net.Listener, error) {
+	listeners := make([]net.Listener, 0, len(hosts))
+	actual := port
+	for _, host := range hosts {
+		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(actual)))
+		if err != nil {
+			closeListeners(listeners)
+			return nil, fmt.Errorf("listen %s:%d: %w", host, actual, err)
+		}
+		listeners = append(listeners, ln)
+		if actual == 0 {
+			if _, p, splitErr := net.SplitHostPort(ln.Addr().String()); splitErr == nil {
+				if n, convErr := strconv.Atoi(p); convErr == nil {
+					actual = n
+				}
+			}
+		}
+	}
+	return listeners, nil
+}
+
+func closeListeners(listeners []net.Listener) {
+	for _, ln := range listeners {
+		if ln != nil {
+			_ = ln.Close()
+		}
+	}
+}
+
+// bindFallback binds the last address set that worked after the requested set
+// failed. It returns false when there is no different known-good set or that
+// set also fails.
+func (s *Server) bindFallback(failedHosts []string, failedPort int) ([]net.Listener, []string, int, bool) {
 	s.listenMu.Lock()
-	host, port := s.lastGoodHost, s.lastGoodPort
+	hosts := append([]string(nil), s.lastGoodHosts...)
+	port := s.lastGoodPort
 	s.listenMu.Unlock()
-	if host == "" || (host == failedHost && port == failedPort) {
-		return nil, "", 0, false
+	if len(hosts) == 0 || (sameHosts(hosts, failedHosts) && port == failedPort) {
+		return nil, nil, 0, false
 	}
-	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	listeners, err := bindAll(withLoopbackCompanion(hosts), port)
 	if err != nil {
-		return nil, "", 0, false
+		return nil, nil, 0, false
 	}
-	return ln, host, port, true
+	return listeners, hosts, port, true
 }
 
 func (s *Server) addServer(st *runState, ln net.Listener) bool {
@@ -1107,6 +1152,42 @@ func hostNeedsLoopback(host string) bool {
 	}
 	if parsed := net.ParseIP(h); parsed != nil {
 		return !parsed.IsLoopback() && !parsed.IsUnspecified()
+	}
+	return true
+}
+
+// needsLoopbackCompanion reports whether a listen set has no address that
+// already covers loopback. A specific non-loopback-only set gets 127.0.0.1 on
+// the same port so the loopback-only UI, including /config, stays reachable.
+func needsLoopbackCompanion(hosts []string) bool {
+	if len(hosts) == 0 {
+		return false
+	}
+	for _, host := range hosts {
+		if !hostNeedsLoopback(host) {
+			return false
+		}
+	}
+	return true
+}
+
+func withLoopbackCompanion(hosts []string) []string {
+	if !needsLoopbackCompanion(hosts) {
+		return hosts
+	}
+	out := make([]string, 0, len(hosts)+1)
+	out = append(out, hosts...)
+	return append(out, "127.0.0.1")
+}
+
+func sameHosts(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
 	}
 	return true
 }

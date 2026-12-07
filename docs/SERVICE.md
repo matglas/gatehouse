@@ -232,8 +232,9 @@ place, no reinstall is needed.
 - The state root and its proofs must remain readable only by your user. The
   launchd job inherits your user's access; do not install it as another user or
   as root.
-- `HOST`/`PORT` are recorded as plain environment values. Binding a non-loopback
-  address has the same exposure trade-offs as running `serve` manually; see
+- `HOST`/`PORT` are recorded as plain environment values; `HOST` may be a
+  comma-separated list. Binding a non-loopback address has the same exposure
+  trade-offs as running `serve` manually; see
   [INSTALL.md](INSTALL.md#exposure). Do not enable dev mode in a long-lived
   LaunchAgent.
 

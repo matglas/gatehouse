@@ -625,6 +625,21 @@ func TestSourceIPGating(t *testing.T) {
 		t.Fatal("non-loopback host should get an extra loopback listener")
 	}
 
+	if !needsLoopbackCompanion([]string{"192.0.2.20"}) ||
+		!needsLoopbackCompanion([]string{"192.0.2.20", "198.51.100.5"}) {
+		t.Fatal("a non-loopback-only list should get a loopback companion")
+	}
+	for _, hosts := range [][]string{
+		{"127.0.0.1"},
+		{"192.0.2.20", "127.0.0.1"},
+		{"0.0.0.0"},
+		{"::1"},
+	} {
+		if needsLoopbackCompanion(hosts) {
+			t.Errorf("needsLoopbackCompanion(%v) = true", hosts)
+		}
+	}
+
 	// Exercise the handler directly with an explicit non-loopback peer. A host
 	// mode decision is dangerous, so it must be refused even in dev.
 	ts := newDevTestServer(t)

@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // FileName is the config file under the state root.
@@ -57,6 +58,9 @@ const (
 
 // Settings is the effective configuration for one serve process.
 type Settings struct {
+	// Hosts is the normalized listen list. Host is the same list as a
+	// comma-separated string for display and logging.
+	Hosts         []string
 	Host          string
 	Port          int
 	Profile       string
@@ -92,7 +96,7 @@ func Path(root string) string {
 // allowed because they mean "fall back".
 func (f File) Validate() error {
 	if f.Host != "" {
-		if err := ValidateHost(f.Host); err != nil {
+		if _, err := NormalizeHosts(f.Host); err != nil {
 			return err
 		}
 	}
@@ -109,9 +113,13 @@ func (f File) Validate() error {
 	return nil
 }
 
-// Normalize returns the file with normalized host and trimmed values.
+// Normalize returns the file with a canonical host list and trimmed values.
 func (f File) Normalize() File {
-	f.Host = NormalizeHost(f.Host)
+	if hosts, err := NormalizeHosts(f.Host); err == nil {
+		f.Host = strings.Join(hosts, ",")
+	} else {
+		f.Host = strings.Join(SplitHosts(f.Host), ",")
+	}
 	f.Profile = strings.TrimSpace(f.Profile)
 	return f
 }
@@ -168,14 +176,18 @@ func Resolve(root string, env Env) (Settings, File, error) {
 	}
 
 	s := Settings{}
+	rawHost, hostSource := defaultHost, SourceDefault
 	switch {
 	case f.Host != "":
-		s.Host, s.HostSource = f.Host, SourceConfig
+		rawHost, hostSource = f.Host, SourceConfig
 	case NormalizeHost(env.Host) != "":
-		s.Host, s.HostSource = NormalizeHost(env.Host), SourceEnv
-	default:
-		s.Host, s.HostSource = defaultHost, SourceDefault
+		rawHost, hostSource = env.Host, SourceEnv
 	}
+	hosts, err := NormalizeHosts(rawHost)
+	if err != nil {
+		return Settings{}, File{}, err
+	}
+	s.Hosts, s.Host, s.HostSource = hosts, strings.Join(hosts, ","), hostSource
 
 	switch {
 	case f.Port != nil:
@@ -199,9 +211,6 @@ func Resolve(root string, env Env) (Settings, File, error) {
 		s.Profile, s.ProfileSource = defaultProfile, SourceDefault
 	}
 
-	if err := ValidateHost(s.Host); err != nil {
-		return Settings{}, File{}, err
-	}
 	if err := ValidateProfileName(s.Profile); err != nil {
 		return Settings{}, File{}, err
 	}
@@ -245,6 +254,71 @@ func IsLoopback(host string) bool {
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
+}
+
+// AllLoopback reports whether every host is loopback-only. An empty list is not
+// loopback.
+func AllLoopback(hosts []string) bool {
+	if len(hosts) == 0 {
+		return false
+	}
+	for _, host := range hosts {
+		if !IsLoopback(host) {
+			return false
+		}
+	}
+	return true
+}
+
+// SplitHosts splits a comma- or whitespace-separated host list without
+// validating it. It is used to turn a display string back into entries.
+func SplitHosts(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if host := NormalizeHost(part); host != "" {
+			out = append(out, host)
+		}
+	}
+	return out
+}
+
+// NormalizeHosts parses, validates, and deduplicates a host list. A wildcard
+// must be listed alone: a wildcard bind already covers the other addresses on
+// its family, and asking the kernel to bind both would fail.
+func NormalizeHosts(raw string) ([]string, error) {
+	parts := SplitHosts(raw)
+	if len(parts) == 0 {
+		return nil, errors.New("host must not be empty")
+	}
+	seen := make(map[string]bool, len(parts))
+	out := make([]string, 0, len(parts))
+	wildcard := ""
+	for _, part := range parts {
+		if err := ValidateHost(part); err != nil {
+			return nil, err
+		}
+		host := NormalizeHost(part)
+		switch host {
+		case "0.0.0.0", "::":
+			if wildcard != "" && wildcard != host {
+				return nil, errors.New("list one wildcard or specific hosts, not both")
+			}
+			wildcard = host
+		}
+		key := strings.ToLower(host)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, host)
+	}
+	if wildcard != "" && len(out) > 1 {
+		return nil, fmt.Errorf("wildcard %s already covers every address; list it alone", wildcard)
+	}
+	return out, nil
 }
 
 // ValidatePort checks a port that may be persisted. 0 is refused: an ephemeral

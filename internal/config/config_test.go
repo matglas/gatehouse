@@ -41,6 +41,78 @@ func TestResolveEnv(t *testing.T) {
 	}
 }
 
+func TestNormalizeHosts(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want []string
+	}{
+		{"127.0.0.1,192.168.192.101", []string{"127.0.0.1", "192.168.192.101"}},
+		{" 127.0.0.1, 192.168.192.101 ", []string{"127.0.0.1", "192.168.192.101"}},
+		{"127.0.0.1 192.168.192.101", []string{"127.0.0.1", "192.168.192.101"}},
+		{"127.0.0.1,127.0.0.1", []string{"127.0.0.1"}},
+		{"localhost,127.0.0.1", []string{"localhost", "127.0.0.1"}},
+	}
+	for _, tc := range cases {
+		got, err := NormalizeHosts(tc.raw)
+		if err != nil {
+			t.Fatalf("NormalizeHosts(%q): %v", tc.raw, err)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("NormalizeHosts(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+
+	for _, raw := range []string{"", " ", "0.0.0.0,127.0.0.1", "0.0.0.0,::", "example.com"} {
+		if _, err := NormalizeHosts(raw); err == nil {
+			t.Errorf("NormalizeHosts(%q) accepted", raw)
+		}
+	}
+}
+
+func TestResolveMultiHost(t *testing.T) {
+	root := t.TempDir()
+	got, _, err := Resolve(root, Env{Host: "127.0.0.1,192.168.192.101"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Hosts) != 2 || got.Hosts[0] != "127.0.0.1" || got.Hosts[1] != "192.168.192.101" {
+		t.Fatalf("hosts = %v", got.Hosts)
+	}
+	if got.Host != "127.0.0.1,192.168.192.101" {
+		t.Fatalf("host display = %q", got.Host)
+	}
+	if got.HostSource != SourceEnv {
+		t.Fatalf("source = %s", got.HostSource)
+	}
+
+	if err := Write(root, NewFile("127.0.0.1,192.168.192.101", 4137, "default")); err != nil {
+		t.Fatal(err)
+	}
+	fromFile, _, err := Resolve(root, Env{Host: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fromFile.Hosts) != 2 || fromFile.HostSource != SourceConfig {
+		t.Fatalf("file hosts = %v (%s)", fromFile.Hosts, fromFile.HostSource)
+	}
+}
+
+func TestAllLoopback(t *testing.T) {
+	if !AllLoopback([]string{"127.0.0.1", "::1", "localhost"}) {
+		t.Fatal("loopback list rejected")
+	}
+	for _, hosts := range [][]string{
+		{"127.0.0.1", "192.168.192.101"},
+		{"0.0.0.0"},
+		{"::"},
+		{},
+	} {
+		if AllLoopback(hosts) {
+			t.Errorf("AllLoopback(%v) = true", hosts)
+		}
+	}
+}
+
 func TestResolveConfigWinsOverEnv(t *testing.T) {
 	root := t.TempDir()
 	if err := Write(root, NewFile("::1", 4242, "strict")); err != nil {

@@ -329,7 +329,7 @@ func TestConfigFallsBackWhenSavedAddressCannotBind(t *testing.T) {
 
 	// Simulate a previous good generation so the fallback has somewhere to go.
 	srv.listenMu.Lock()
-	srv.lastGoodHost, srv.lastGoodPort = "127.0.0.1", 0
+	srv.lastGoodHosts, srv.lastGoodPort = []string{"127.0.0.1"}, 0
 	srv.listenMu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -352,6 +352,118 @@ func TestConfigFallsBackWhenSavedAddressCannotBind(t *testing.T) {
 	}
 	cancel()
 	<-errCh
+}
+
+func TestConfigRejectsWildcardMix(t *testing.T) {
+	ts, _ := newConfigServer(t)
+	res, body := ts.postConfig(t, url.Values{
+		"host": {"0.0.0.0,127.0.0.1"}, "port": {ts.configPort(t)}, "profile": {"test"},
+	})
+	if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "wildcard") {
+		t.Fatalf("wildcard mix = %d, want 400 with an explanation\n%s", res.StatusCode, body)
+	}
+	if got := ts.store.Profile(); got != "test" {
+		t.Fatalf("profile changed to %q", got)
+	}
+	if _, exists, _ := config.Read(ts.store.Paths().Root); exists {
+		t.Fatal("wildcard mix was persisted")
+	}
+}
+
+func TestConfigAddressChangeToMultipleHosts(t *testing.T) {
+	dir := t.TempDir()
+	store, err := core.New(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := t.TempDir()
+	if err := os.WriteFile(filepath.Join(profiles, "test.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	enrollConfigPassphrase(t, store, configTestPassphrase)
+
+	srv := New(store, Config{
+		Hosts:      []string{"127.0.0.1"},
+		Port:       0,
+		User:       "tester",
+		SocketPath: filepath.Join(dir, "ui.sock"),
+		ProfileDir: profiles,
+		Dev:        true,
+	})
+
+	run := func() (context.CancelFunc, chan error) {
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() { errCh <- srv.Run(ctx) }()
+		select {
+		case <-srv.Ready():
+		case err := <-errCh:
+			cancel()
+			t.Fatalf("Run failed: %v", err)
+		case <-time.After(5 * time.Second):
+			cancel()
+			t.Fatal("timed out waiting for Ready")
+		}
+		return cancel, errCh
+	}
+
+	cancel1, errCh1 := run()
+	_, portText, err := net.SplitHostPort(srv.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, body := postConfigURL(t, "http://"+srv.Addr()+"/config", url.Values{
+		"csrf":       {srv.csrf},
+		"host":       {"127.0.0.1,::1"},
+		"port":       {portText},
+		"profile":    {"test"},
+		"passphrase": {configTestPassphrase},
+	})
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "restarting") {
+		cancel1()
+		t.Fatalf("multi-host change = %d\n%s", res.StatusCode, body)
+	}
+	select {
+	case runErr := <-errCh1:
+		var marker interface{ RestartRequested() bool }
+		if !errors.As(runErr, &marker) || !marker.RestartRequested() {
+			t.Fatalf("Run returned %v, want a restart request", runErr)
+		}
+	case <-time.After(5 * time.Second):
+		cancel1()
+		t.Fatal("Run did not hand back to the supervisor")
+	}
+
+	cancel2, errCh2 := run()
+	addrs := srv.Addrs()
+	if len(addrs) != 2 {
+		cancel2()
+		t.Fatalf("addrs = %v, want two listeners", addrs)
+	}
+	wantV4 := false
+	wantV6 := false
+	for _, addr := range addrs {
+		wantV4 = wantV4 || strings.HasPrefix(addr, "127.0.0.1:")
+		wantV6 = wantV6 || strings.HasPrefix(addr, "[::1]:")
+		res, body, _ := getURL(t, "http://"+addr+"/config")
+		if res != http.StatusOK || !strings.Contains(body, "Configuration") {
+			cancel2()
+			t.Fatalf("GET %s/config = %d\n%s", addr, res, body)
+		}
+	}
+	if !wantV4 || !wantV6 {
+		cancel2()
+		t.Fatalf("addrs = %v, want both 127.0.0.1 and [::1]", addrs)
+	}
+	cancel2()
+	select {
+	case err := <-errCh2:
+		if err != nil {
+			t.Fatalf("second Run returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second Run did not stop")
+	}
 }
 
 /* ── helpers ───────────────────────────────────────────── */
