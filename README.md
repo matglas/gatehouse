@@ -25,6 +25,16 @@ short-lived agent CLI (`request`, `status`, `wait`, `reply`, `cancel`), which
 talks only over the socket. `serve` runs outside nono; the sandbox applies per
 step. It is a real local system, not a mock.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/ui-desktop.png" alt="gatehouse desktop review screen" width="720">
+  <img src="docs/ui-mobile.png" alt="gatehouse mobile review screen" width="220">
+</p>
+
+Desktop review and the same request at 390 px. Screenshots use the seeded demo
+state; nothing was approved.
+
 ## Install
 
 Prerequisites: **Go 1.24 or newer** and [nono] on `PATH`.

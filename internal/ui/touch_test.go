@@ -125,6 +125,53 @@ func TestTouchProofPageSurvivesMetaRefresh(t *testing.T) {
 	}
 }
 
+func TestProofBrowserTouchIDOption(t *testing.T) {
+	ts := newProdTestServer(t)
+	installTouchKey(t, ts)
+	installTestPasskey(t, ts)
+	created := ts.create(t, "ses-browser", map[string]any{"mode": "host"})
+	_, detail, _ := ts.get(t, "/r/"+created.ID)
+	csrf := csrfFrom(t, detail)
+	_, page := startTouchConfirm(t, ts, created.ID, csrf)
+	if !strings.Contains(page, "Touch ID in this browser") ||
+		!strings.Contains(page, `value="webauthn"`) {
+		t.Fatalf("proof page missing the browser Touch ID option:\n%s", page)
+	}
+
+	res, body := ts.postFormHost(t, "/r/"+created.ID+"/confirm", ts.host, url.Values{
+		"verb":   {"approve-scoped"},
+		"csrf":   {csrf},
+		"method": {"webauthn"},
+	})
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "data-ceremony=") {
+		t.Fatalf("forced webauthn = %d %s", res.StatusCode, body)
+	}
+	if len(decisionFiles(t, ts.store, created.ID)) != 0 {
+		t.Fatal("starting the browser confirm wrote a decision")
+	}
+}
+
+func TestProofBrowserTouchIDHidden(t *testing.T) {
+	ts := newProdTestServer(t)
+	installTouchKey(t, ts)
+	created := ts.create(t, "ses-no-passkey", map[string]any{"mode": "host"})
+	_, detail, _ := ts.get(t, "/r/"+created.ID)
+	csrf := csrfFrom(t, detail)
+	_, page := startTouchConfirm(t, ts, created.ID, csrf)
+	if strings.Contains(page, "Touch ID in this browser") {
+		t.Fatalf("proof page offered browser Touch ID without a passkey:\n%s", page)
+	}
+
+	res, _ := ts.postFormHost(t, "/r/"+created.ID+"/confirm", ts.host, url.Values{
+		"verb":   {"approve-scoped"},
+		"csrf":   {csrf},
+		"method": {"webauthn"},
+	})
+	if res.StatusCode != http.StatusSeeOther || !strings.Contains(res.Header.Get("Location"), "no%20passkey") {
+		t.Fatalf("forced webauthn without passkey = %d %q", res.StatusCode, res.Header.Get("Location"))
+	}
+}
+
 func TestTouchProofAppliesDangerousDecision(t *testing.T) {
 	ts := newProdTestServer(t)
 	key := installTouchKey(t, ts)
@@ -133,17 +180,22 @@ func TestTouchProofAppliesDangerousDecision(t *testing.T) {
 	csrf := csrfFrom(t, detail)
 	token, page := startTouchConfirm(t, ts, created.ID, csrf)
 
-	// The no-JS page carries the exact helper command and a 2s poll.
+	// The proof page carries the exact helper command and opts into the small
+	// copy/poll script; it must not use inline JavaScript or meta-refresh
+	// (a refresh would clear a half-typed passphrase).
 	if !strings.Contains(page, "gatehouse-touch&#39; confirm") ||
 		!strings.Contains(page, "--server "+ts.srv.localhostOrigin()) ||
 		!strings.Contains(page, token) {
 		t.Fatalf("touch page missing command/token:\n%s", page)
 	}
-	if !strings.Contains(page, `http-equiv="refresh"`) || !strings.Contains(page, `content="2"`) {
-		t.Fatalf("touch page missing meta refresh:\n%s", page)
+	if !strings.Contains(page, `<script src="/touch.js"`) {
+		t.Fatalf("touch page missing touch.js:\n%s", page)
 	}
-	if strings.Contains(strings.ToLower(page), "<script") {
-		t.Fatalf("touch page must not contain JavaScript:\n%s", page)
+	if strings.Contains(page, "<script>") || strings.Contains(page, "onclick=") {
+		t.Fatalf("touch page must not use inline JavaScript:\n%s", page)
+	}
+	if strings.Contains(page, `http-equiv="refresh"`) {
+		t.Fatalf("touch page must not meta-refresh:\n%s", page)
 	}
 
 	status, ctx, body := getTouchContext(t, ts, token)

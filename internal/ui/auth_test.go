@@ -485,7 +485,10 @@ func TestLocalExecutionStillShowsCLIProofPage(t *testing.T) {
 	if !strings.Contains(page, "gatehouse-touch&#39; confirm") || !strings.Contains(page, "gatehouse-passphrase&#39; confirm") {
 		t.Fatalf("local proof page missing CLI commands:\n%s", page)
 	}
-	if strings.Contains(page, `name="passphrase"`) {
-		t.Fatal("local proof page rendered the remote passphrase form")
+	if !strings.Contains(page, `name="passphrase"`) {
+		t.Fatal("local proof page missing the in-page passphrase form")
+	}
+	if strings.Contains(page, "Re-enter the shared passphrase") {
+		t.Fatal("local proof page rendered the remote passphrase page")
 	}
 }

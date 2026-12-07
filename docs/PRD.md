@@ -198,7 +198,7 @@ a diff and must be re-approved against the new state.
 | FR-1 | In-sandbox CLI creates requests | Schema-invalid input rejected; request appears in inbox with attested fields; no network needed |
 | FR-2 | Runbooks are frozen | Canonical bytes stored content-addressed; approval and execution reference only that hash |
 | FR-3 | Inbox lists and filters requests | Needs-you, needs-info, running, drifted, done; counts correct; sorted by urgency then recency |
-| FR-4 | Detail view separates facts from claims | Provenance, wall, delta and risk are visually distinct from narrative; narrative rendered as text only |
+| FR-4 | Detail view separates facts from claims | Provenance, trigger, delta and risk are visually distinct from narrative; narrative rendered as text only |
 | FR-5 | Decision verbs | Each produces a distinct journal record; needs-info and deny carry a note |
 | FR-6 | Single-use approval | Approval binds request id + runbook hash + rendered argv hash + nonce; uses the runbook TTL (default 15 min); second claim fails |
 | FR-7 | Needs-info round trip | Question delivered to requesting agent; reply returns as a linked request revision |
@@ -555,7 +555,7 @@ on mobile without horizontal scrolling.
 | Milestone | Scope | Exit criteria |
 |---|---|---|
 | M0 | Shared model, canonical hashing, journal, CLI `request`/`wait` | A request created in a sandbox is queued and readable; journal is readable |
-| M1 | Read-only inbox + detail | Review screen shows provenance, wall, steps, delta, risk, preconditions |
+| M1 | Read-only inbox + detail | Review screen shows provenance, trigger, steps, delta, risk, preconditions |
 | M2 | Decisions + executor, single step | Approve → claim → `nono run` → status; replay and expiry rejected |
 | M3 | Multi-step runbooks, checkpoints, preconditions | One invocation per step; checkpoint continuation; drift fails closed |
 | M4 | Denial wrapper | Real nono denial produces an inbox item without herdr or agent cooperation |

@@ -80,6 +80,25 @@ ID helper; `make passphrase` builds the portable Go helper. The checks are the
 same ones CI runs; see [CONTRIBUTING.md](CONTRIBUTING.md) for the full macOS
 check and dev-serve command.
 
+## UI screenshots
+
+`README.md` embeds `docs/ui-desktop.png` and `docs/ui-mobile.png`. Refresh both
+whenever the UI changes (templates, CSS, page copy, or layout).
+
+- Build first and use a **temporary** state with the demo requests:
+  `GATEHOUSE_STATE=$(mktemp -d) ./bin/gatehouse seed`, then serve on a loopback
+  port other than 4137. Never capture the real state or a production request.
+- Seed with demo identity so no personal pane, session, or hostname leaks into
+  the image: `HOSTNAME=demo-mac.local HERDR_PANE_ID=w1:p3
+  HERDR_WORKSPACE_ID=demo OPENCODE_SESSION_ID=ses-demo-gatehouse`.
+- The desktop browser viewport is narrow. Render the page in a fixed-width
+  iframe (1440 px desktop, 390×844 mobile) and take a full-page screenshot; crop
+  the mobile capture to the 390 px phone column.
+- Review both images before committing: decision first, a “Trigger” card (not
+  “The wall”), no dev banner, no real session IDs, and the demo runbook visible.
+- Browser tooling is attached to the parent session. Do screenshot work in the
+  parent; child agents can hang waiting on the browser.
+
 ## Non-interactive shell commands
 
 Always use non-interactive flags so a command cannot hang on a confirmation

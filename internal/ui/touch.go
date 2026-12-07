@@ -526,7 +526,7 @@ func shellQuote(s string) string {
 // renderProofConfirm creates one single-use ceremony and renders the no-JS page
 // that offers every locally enrolled proof option. Both helper commands carry
 // the same token; whichever completes first consumes it.
-func (s *Server) renderProofConfirm(w http.ResponseWriter, r *http.Request, req core.Request, verb, note string, hasTouch, hasPassphrase bool) {
+func (s *Server) renderProofConfirm(w http.ResponseWriter, r *http.Request, req core.Request, verb, note, back string, hasTouch, hasPassphrase bool) {
 	fromStep, ok := s.confirmFromStep(req, verb)
 	if !ok {
 		redirect(w, "/r/"+req.ID, "refused: nothing to resume")
@@ -537,7 +537,7 @@ func (s *Server) renderProofConfirm(w http.ResponseWriter, r *http.Request, req 
 		redirect(w, "/r/"+req.ID, "refused: the runbook changed or has no remaining steps")
 		return
 	}
-	s.renderTouchPage(w, r, req, cer, hasTouch, hasPassphrase)
+	s.renderTouchPage(w, r, req, cer, back, hasTouch, hasPassphrase)
 }
 
 // renderPendingProof re-renders the local proof page while a ceremony is live.
@@ -562,7 +562,7 @@ func (s *Server) renderPendingProof(w http.ResponseWriter, r *http.Request, id s
 	if _, err := s.loadTouchKey(); err == nil {
 		touchEnrolled = true
 	}
-	s.renderTouchPage(w, r, req, cer, touchEnrolled, s.passphraseEnrolled())
+	s.renderTouchPage(w, r, req, cer, "", touchEnrolled, s.passphraseEnrolled())
 	return true
 }
 
@@ -593,9 +593,10 @@ func (s *Server) liveTouchCeremony(requestID string) (*touchCeremony, bool) {
 	return &cp, true
 }
 
-func (s *Server) renderTouchPage(w http.ResponseWriter, r *http.Request, req core.Request, cer *touchCeremony, hasTouch, hasPassphrase bool) {
-	data := s.basePage(r, req.ID, "inbox", cspHTML)
+func (s *Server) renderTouchPage(w http.ResponseWriter, r *http.Request, req core.Request, cer *touchCeremony, back string, hasTouch, hasPassphrase bool) {
+	data := s.basePage(r, req.ID, "inbox", cspJS)
 	data.Request = req
+	data.BackURL = back
 	data.Verb = cer.Verb
 	data.Note = cer.Note
 	data.RunbookSha = cer.RunbookSha
@@ -610,6 +611,5 @@ func (s *Server) renderTouchPage(w http.ResponseWriter, r *http.Request, req cor
 	if hasPassphrase {
 		data.PassphraseCommand = s.passphraseCommand(cer.Token)
 	}
-	data.Refresh = 2
 	s.render(w, http.StatusOK, "touch.html", data)
 }

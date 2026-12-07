@@ -25,6 +25,9 @@ var mobileCSS []byte
 //go:embed assets/confirm.js
 var confirmJS []byte
 
+//go:embed assets/touch.js
+var touchJS []byte
+
 //go:embed assets/setup.js
 var setupJS []byte
 
@@ -42,8 +45,10 @@ var (
 
 	cspHTML   = "default-src 'none'; style-src 'self' 'sha256-" + stylesHash + "'; img-src 'self' data:; form-action 'self'; frame-src 'self'; base-uri 'none'"
 	cspMobile = "default-src 'none'; style-src 'self' 'sha256-" + mobileHash + "'; img-src 'self' data:; form-action 'self'; base-uri 'none'"
-	// Only the passkey setup and dangerous-confirm pages opt into JavaScript.
-	// Everything else stays server-rendered with no script at all.
+	// Only the passkey setup, dangerous-confirm and local proof pages opt into
+	// JavaScript. Everything else stays server-rendered with no script at all.
+	// The proof page only uses it for copy buttons and a no-reload status poll;
+	// it works without JavaScript.
 	cspJS = "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-" + stylesHash + "'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 
@@ -578,6 +583,7 @@ func writeHTML(w http.ResponseWriter, status int, csp string, body []byte) {
 	h.Set("Content-Security-Policy", csp)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
@@ -605,6 +611,11 @@ func (s *Server) renderDetail(w http.ResponseWriter, req *http.Request, view cor
 	data := s.basePage(req, view.ID, "inbox", cspHTML)
 	data.Flash = flash
 	data.Request = view
+	// An approval is queued until the executor claims it. Refresh briefly so
+	// the page moves to running/succeeded without a manual reload.
+	if view.State == core.StateApproved {
+		data.Refresh = 2
+	}
 	s.render(w, http.StatusOK, "detail.html", data)
 }
 
@@ -650,6 +661,9 @@ func (s *Server) renderMobileDetail(w http.ResponseWriter, r *http.Request, view
 	data.Flash = flash
 	data.Framed = framed
 	data.Request = view
+	if view.State == core.StateApproved {
+		data.Refresh = 2
+	}
 	s.render(w, http.StatusOK, "mobile_detail.html", data)
 }
 

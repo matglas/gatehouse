@@ -488,6 +488,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJS(w, confirmJS)
 		return
 	}
+	if path == "/touch.js" {
+		writeJS(w, touchJS)
+		return
+	}
 	if path == "/setup.js" {
 		writeJS(w, setupJS)
 		return
@@ -693,10 +697,19 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 	}
 
 	// Local production execution: prefer the local helpers. They share one
-	// single-use ceremony token and are the no-iCloud path; WebAuthn remains a
-	// fallback only when neither a Touch ID key nor a passphrase is enrolled.
+	// single-use ceremony token and are the no-iCloud path; WebAuthn remains an
+	// explicit alternative and a fallback when neither helper is enrolled.
 	if !proofOriginAllowed(r) {
 		s.renderLocalhostRequired(w, r, s.localhostOrigin()+"/r/"+req.ID)
+		return
+	}
+	// The proof page offers a browser Touch ID button only when a passkey is
+	// registered. It is a passkey (possibly backed by iCloud Keychain), not the
+	// local-only Keychain key the helpers use.
+	if r.PostForm.Get("method") == "webauthn" {
+		if !s.renderWebAuthnConfirm(w, r, req, verb, note) {
+			redirect(w, dest, "refused: no passkey is registered on this Mac")
+		}
 		return
 	}
 	touchEnrolled := false
@@ -705,22 +718,29 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 	}
 	passphraseEnrolled := s.passphraseEnrolled()
 	if touchEnrolled || passphraseEnrolled {
-		s.renderProofConfirm(w, r, req, verb, note, touchEnrolled, passphraseEnrolled)
+		s.renderProofConfirm(w, r, req, verb, note, back, touchEnrolled, passphraseEnrolled)
 		return
 	}
-	if _, ok := s.loadPasskey(); !ok {
+	if !s.renderWebAuthnConfirm(w, r, req, verb, note) {
 		s.renderSetupRequired(w, r, req, s.localhostOrigin()+"/setup/passkey?next=/r/"+req.ID)
-		return
+	}
+}
+
+// renderWebAuthnConfirm starts a WebAuthn confirmation ceremony and renders the
+// JavaScript confirm page. It returns false when no passkey is registered.
+func (s *Server) renderWebAuthnConfirm(w http.ResponseWriter, r *http.Request, req core.Request, verb, note string) bool {
+	if _, ok := s.loadPasskey(); !ok {
+		return false
 	}
 	fromStep, ok := s.confirmFromStep(req, verb)
 	if !ok {
-		redirect(w, dest, "refused: nothing to resume")
-		return
+		redirect(w, "/r/"+req.ID, "refused: nothing to resume")
+		return true
 	}
 	cer, ok := s.createCeremony(req, verb, note, fromStep)
 	if !ok {
-		redirect(w, dest, "refused: the runbook changed or has no remaining steps")
-		return
+		redirect(w, "/r/"+req.ID, "refused: the runbook changed or has no remaining steps")
+		return true
 	}
 	data := s.basePage(r, req.ID, "inbox", cspJS)
 	data.Request = req
@@ -733,6 +753,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 	data.BeginURL = "/r/" + req.ID + "/confirm/begin"
 	data.FinishURL = "/r/" + req.ID + "/confirm/finish"
 	s.confirmPage(w, data)
+	return true
 }
 
 func redirectDecide(w http.ResponseWriter, dest string, res core.DecideResult) {
@@ -770,6 +791,7 @@ func redirect(w http.ResponseWriter, dest, flash string) {
 		location = dest + "?flash=" + encodeFlash(flash)
 	}
 	w.Header().Set("Location", location)
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusSeeOther)
 }
 

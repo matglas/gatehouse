@@ -15,7 +15,7 @@
   <p class="fine">Execution approvals never fall back to the checkbox in production. <a href="/">Back to the inbox</a>.</p>
   {{else}}
   <h3>Touch ID / platform authenticator</h3>
-  <p class="lead">This registers one WebAuthn credential on http://localhost. It is a local fallback for execution approvals when neither a Touch ID key nor the shared passphrase is enrolled.</p>
+  <p class="lead">This registers one WebAuthn credential on http://localhost. It is an optional browser path for execution approvals, offered on the local proof page when a passkey exists. On macOS a platform passkey is backed by iCloud Keychain; it is not the local-only Touch ID key. If iCloud Keychain is unavailable, use the shared passphrase or a local helper instead.</p>
   <div id="gatehouse-setup"
        data-csrf="{{.CSRF}}"
        data-begin="/setup/passkey/begin"

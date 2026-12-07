@@ -307,6 +307,35 @@ textarea:focus { outline: none; border-color: #3a4a5e; }
 
 .quote { margin: 10px 0 0; padding-left: 10px; border-left: 2px solid var(--line-2); color: var(--muted); font-size: 12px; }
 
+/* ── local proof helpers ───────────────────────────────── */
+
+.command {
+  margin: 8px 0 0;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: #0b0e13;
+  border: 1px solid var(--line);
+  font: 11.5px var(--mono);
+  color: #9fb0a7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.command code { font: inherit; color: inherit; }
+.cmd { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin: 0 0 14px; }
+.copy {
+  font: 10.5px var(--mono);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.copy:hover { color: var(--text); border-color: #384250; }
+
 /* ── key/value, delta, risk ────────────────────────────── */
 
 .kvlist { margin: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -393,7 +422,6 @@ table.audit { width: 100%; border-collapse: collapse; }
 
 @media (max-width: 1000px) {
   .cols { grid-template-columns: 1fr; }
-  .col-side { order: -1; }
   .env { display: none; }
   .head-note { display: none; }
 }

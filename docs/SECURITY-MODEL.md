@@ -145,8 +145,10 @@ Every execution verb — `approve-scoped`, `resume`, and `full` — requires a
 verified proof in production. There is no plain-click execution path.
 
 - **Local:** Touch ID (login-Keychain P-256 key plus an explicit
-  LocalAuthentication prompt) or the shared passphrase. An optional WebAuthn
-  passkey is a local fallback when neither Touch ID nor passphrase is enrolled.
+  LocalAuthentication prompt) or the shared passphrase, entered either into the
+  local helper or into the loopback-only proof page. An optional WebAuthn
+  passkey can be chosen on the proof page when registered; it may be backed by
+  iCloud Keychain and is not the local-only key.
 - **Remote:** the human re-enters the shared passphrase for that single
   approval. Touch ID and WebAuthn stay local/loopback. A logged-in session, a
   local Touch ID signature, and a WebAuthn assertion are all insufficient from a

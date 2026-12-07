@@ -18,6 +18,7 @@
 
 <div class="cols">
   <div class="col-main">
+    {{template "decision" .}}
 
     <div class="card want">
       <div class="card-head">
@@ -34,7 +35,7 @@
     <div class="card">
       <div class="card-head">
         <h2>Runbook</h2>
-        <span class="tag">{{if eq .Request.Mode "host"}}execution · host (no sandbox){{else}}execution · nono per step{{end}} · {{len .Request.Steps}} steps</span>
+        <span class="tag">{{if eq .Request.Mode "host"}}execution · host (no sandbox){{else}}execution · nono per step{{end}} · {{len .Request.Steps}} step{{if ne (len .Request.Steps) 1}}s{{end}}</span>
       </div>
       <ol class="steps">
         {{range $i, $s := .Request.Steps}}<li class="step s-{{$s.State}}">
@@ -64,8 +65,6 @@
   </div>
 
   <aside class="col-side">
-    {{template "decision" .}}
-
     <div class="card">
       <h3>Provenance <span class="lock" title="attested from the environment, not claimed by the agent">attested</span></h3>
       <dl class="kvlist">
@@ -81,12 +80,16 @@
     </div>
 
     <div class="card">
-      <h3>The wall</h3>
+      <h3>Trigger</h3>
+      {{if eq .Request.Trigger.Kind "denial"}}
       <div class="wall">
-        <div class="wall-kind">{{if eq .Request.Trigger.Kind "denial"}}denial{{else}}request{{end}}</div>
+        <div class="wall-kind">denial</div>
         <div class="mono">{{.Request.Trigger.Label}}</div>
         {{if .Request.Trigger.Rule}}<div class="rule mono">{{.Request.Trigger.Rule}}</div>{{end}}
       </div>
+      {{else}}
+      <p class="fine">filed explicitly by the agent — no nono denial behind this request</p>
+      {{end}}
       {{if .Request.Trigger.Detail}}<p class="detail-text">{{.Request.Trigger.Detail}}</p>{{end}}
     </div>
 
@@ -133,6 +136,7 @@
 {{if not (openState .State)}}
 <div class="card decision">
   <h3>Decision</h3>
+  {{if eq .State "succeeded"}}<p class="fine">ran · {{len .Steps}} step{{if ne (len .Steps) 1}}s{{end}} ok</p>{{else if eq .State "failed"}}<p class="fine warn">failed · see the runbook output</p>{{else if eq .State "indeterminate"}}<p class="fine warn">indeterminate · the executor lost the result</p>{{else if eq .State "paused"}}<p class="fine">paused at a checkpoint · the remaining steps need a new response</p>{{end}}
   {{with .Decision}}
   <div class="kv"><dt>verb</dt><dd class="mono">{{.Verb}}</dd></div>
   <div class="kv"><dt>by</dt><dd class="mono">{{.By}}</dd></div>

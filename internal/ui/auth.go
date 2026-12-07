@@ -370,6 +370,9 @@ func (s *Server) handleExecutionPassphrase(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	dest := "/r/" + req.ID
+	if back := r.PostForm.Get("back"); back == "/m" || strings.HasPrefix(back, "/m/") {
+		dest = back
+	}
 	if s.passphraseRateLimited(remoteIP(r)) {
 		redirect(w, dest, "refused: too many passphrase attempts; try again later")
 		return

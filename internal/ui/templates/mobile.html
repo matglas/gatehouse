@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0c0f">
 <meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
-{{if .AnyRunning}}<meta http-equiv="refresh" content="5">{{end}}
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .AnyRunning}}<meta http-equiv="refresh" content="5">{{end}}
 <title>{{.Title}} · gatehouse</title>
 <style>{{.Style}}</style>
 </head>
@@ -62,7 +62,7 @@
       <div class="m-card-top">{{template "m_pill" .State}}<span class="m-age">{{ago .Updated}}</span></div>
       <div class="m-card-title">{{.Summary}}</div>
       <div class="m-card-meta">{{.Agent}} <span class="dim">@</span> {{.Pane}} · {{lastTwo .Cwd}}</div>
-      <div class="m-card-chips">{{template "m_chips" .}}<span class="m-chip c-ghost">{{len .Steps}} steps</span></div>
+      <div class="m-card-chips">{{template "m_chips" .}}<span class="m-chip c-ghost">{{len .Steps}} step{{if ne (len .Steps) 1}}s{{end}}</span></div>
     </a>{{end}}
   </div>
 </div>
@@ -105,14 +105,14 @@
   </div>{{end}}
 
   <div class="m-wall">
-    <span class="m-wall-kind">{{if eq .Trigger.Kind "denial"}}nono denial{{else}}explicit request{{end}}{{if eq .Mode "host"}} · host execution{{end}}</span>
+    <span class="m-wall-kind">{{if eq .Trigger.Kind "denial"}}nono denial{{else}}explicit trigger{{end}}{{if eq .Mode "host"}} · host execution{{end}}</span>
     <span>{{.Trigger.Label}}</span>
     {{if .Trigger.Rule}}<code>{{.Trigger.Rule}}</code>{{end}}
   </div>
   {{if eq .Mode "host"}}<div class="m-banner"><b>Runs outside nono.</b> {{if .ModeReason}}{{.ModeReason}}{{else}}not expressible as a grant{{end}}. Steps execute directly as you; requires a verified proof, or the shared passphrase per approval from a remote session.</div>{{end}}
 
   <details class="m-sec" open>
-    <summary><span>Runbook</span><b>{{len .Steps}} steps</b></summary>
+    <summary><span>Runbook</span><b>{{len .Steps}} step{{if ne (len .Steps) 1}}s{{end}}</b></summary>
     <ol class="m-steps">
       {{range $i, $s := .Steps}}<li class="m-step s-{{$s.State}}">
         <div class="m-step-top">

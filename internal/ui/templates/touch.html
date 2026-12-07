@@ -9,9 +9,9 @@
   <div class="head-badges">{{template "badge" .Request.State}}{{template "chips" .Request}}</div>
 </section>
 
-<div class="card decision">
-  <h3>Run a local helper</h3>
-  <p class="lead">This approval executes the frozen runbook. No execution approval is click-only. It is bound to the exact request, verb, and frozen runbook below. Run one of these commands in Terminal on this Mac. Whichever helper you run shows the same context and asks for its local proof before it posts anything. Both commands use the same single-use token, so the first one to complete consumes it.</p>
+<div class="card decision" id="gatehouse-proof" data-redirect="{{if .BackURL}}{{.BackURL}}{{else}}/r/{{.Request.ID}}{{end}}">
+  <h3>Approve this run</h3>
+  <p class="lead">This approval executes the frozen runbook. No execution approval is click-only. It is bound to the exact request, verb, and frozen runbook below. Any one proof below approves it; the single-use token is consumed by whichever one completes first. Nothing runs until then.</p>
   <dl class="kvlist">
     <div class="kv"><dt>verb</dt><dd class="mono">{{.Verb}}</dd></div>
     <div class="kv"><dt>mode</dt><dd class="mono">{{.Request.Mode}}</dd></div>
@@ -22,18 +22,56 @@
     <div class="kv"><dt>expires</dt><dd>five minutes · single use</dd></div>
   </dl>
 
+  {{if .HasPassphrase}}
+  <h3>Passphrase in this page</h3>
+  <p class="fine">Type the shared passphrase here. It is posted over loopback only, never put in a URL, and verified against the local record. One attempt per token: a rejected passphrase consumes it, so start again from the request page if it fails.</p>
+  <form method="post" action="/r/{{.Request.ID}}/passphrase">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="token" value="{{.TouchToken}}">
+    {{if .BackURL}}<input type="hidden" name="back" value="{{.BackURL}}">{{end}}
+    <label class="field"><span>Shared passphrase</span>
+      <input type="password" name="passphrase" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
+    </label>
+    <div class="form-actions">
+      <button class="btn primary" type="submit">Approve with passphrase</button>
+    </div>
+  </form>
+  {{end}}
+
+  {{if .PasskeyRegistered}}
+  <h3>Touch ID in this browser</h3>
+  <p class="fine">Uses a WebAuthn passkey. On macOS that passkey may live in iCloud Keychain; it is not the local-only key the helpers use. If iCloud Keychain is unavailable, use the passphrase above or a Terminal helper below.</p>
+  <form method="post" action="/r/{{.Request.ID}}/confirm">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="verb" value="{{.Verb}}">
+    <input type="hidden" name="note" value="{{.Note}}">
+    <input type="hidden" name="method" value="webauthn">
+    <div class="form-actions">
+      <button class="btn" type="submit">Use Touch ID in this browser</button>
+    </div>
+  </form>
+  {{end}}
+
+  <h3>Local helpers in Terminal</h3>
+  <p class="fine">Run one of these in Terminal on this Mac. The helper shows the same context and asks for its local proof before it posts anything.</p>
+
   {{if .HasTouch}}
-  <h3>Option 1 — Touch ID</h3>
-  <p class="fine">Prompts for Touch ID and signs the context with the non-synchronized key in your login Keychain. Nothing is sent to iCloud.</p>
-  <pre class="command"><code>{{.TouchCommand}}</code></pre>
+  <p class="fine"><b>Option — Touch ID.</b> Prompts for Touch ID and signs with the non-synchronized key in your login Keychain. Nothing is sent to iCloud.</p>
+  <div class="cmd">
+    <pre class="command" id="cmd-touch"><code>{{.TouchCommand}}</code></pre>
+    <button class="copy" type="button" data-copy="cmd-touch">Copy</button>
+  </div>
   {{end}}
 
   {{if .HasPassphrase}}
-  <h3>Option {{if .HasTouch}}2{{else}}1{{end}} — Passphrase</h3>
-  <p class="fine">Prompts for your local passphrase with echo disabled and verifies it against the PBKDF2 record in the state root. The passphrase is typed only into the helper; it is never rendered here, put in a URL, or written to a log.</p>
-  <pre class="command"><code>{{.PassphraseCommand}}</code></pre>
+  <p class="fine"><b>Option — passphrase helper.</b> Prompts for your local passphrase with echo disabled and verifies it against the local record. Use this when typing it above is not available.</p>
+  <div class="cmd">
+    <pre class="command" id="cmd-passphrase"><code>{{.PassphraseCommand}}</code></pre>
+    <button class="copy" type="button" data-copy="cmd-passphrase">Copy</button>
+  </div>
   {{end}}
 
-  <p class="fine">This page refreshes every two seconds. It moves to <a href="/r/{{.Request.ID}}">the request</a> once a helper posts a verified proof. Nothing runs until then.</p>
+  <p class="fine" id="gatehouse-poll">This page updates automatically once a proof is posted. It moves to <a href="{{if .BackURL}}{{.BackURL}}{{else}}/r/{{.Request.ID}}{{end}}">the request</a> then. Nothing runs until a proof lands.</p>
 </div>
+<script src="/touch.js" defer></script>
 {{template "foot" .}}{{end}}

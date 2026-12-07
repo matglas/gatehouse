@@ -52,6 +52,68 @@ func postPassphraseProof(t *testing.T, ts *testServer, token, password string) (
 	return ts.postJSONHost(t, "/passphrase/proof", ts.host, string(raw), nil)
 }
 
+func TestPassphraseRedirectShowsApproved(t *testing.T) {
+	ts := newProdTestServer(t)
+	installPassphrase(t, ts, testPassphrase)
+	created := ts.create(t, "ses-redirect", map[string]any{"mode": "host"})
+	_, detail, _ := ts.get(t, "/r/"+created.ID)
+	csrf := csrfFrom(t, detail)
+	token, _ := startProofConfirm(t, ts, created.ID, csrf)
+
+	res, _ := ts.postFormHost(t, "/r/"+created.ID+"/passphrase", ts.host, url.Values{
+		"csrf":       {csrf},
+		"token":      {token},
+		"passphrase": {testPassphrase},
+	})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("passphrase form status = %d", res.StatusCode)
+	}
+	loc := res.Header.Get("Location")
+	if !strings.HasPrefix(loc, "/r/"+created.ID) || !strings.Contains(loc, "flash=approved") {
+		t.Fatalf("passphrase redirect = %q", loc)
+	}
+
+	status, body, hdr := ts.get(t, loc)
+	if status != http.StatusOK {
+		t.Fatalf("detail after approval = %d", status)
+	}
+	if !strings.Contains(body, "approved") || strings.Contains(body, "Your call") {
+		t.Fatalf("detail did not reflect the approval immediately:\n%s", body)
+	}
+	if !strings.Contains(body, `http-equiv="refresh" content="2"`) {
+		t.Fatalf("approved detail does not refresh while queued:\n%s", body)
+	}
+	if got := hdr.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("detail Cache-Control = %q, want no-store", got)
+	}
+}
+
+func TestLocalPassphraseFormOnProofPageApproves(t *testing.T) {
+	ts := newProdTestServer(t)
+	installPassphrase(t, ts, testPassphrase)
+	created := ts.create(t, "ses-form", map[string]any{"mode": "host"})
+	_, detail, _ := ts.get(t, "/r/"+created.ID)
+	csrf := csrfFrom(t, detail)
+	token, _ := startProofConfirm(t, ts, created.ID, csrf)
+
+	res, body := ts.postFormHost(t, "/r/"+created.ID+"/passphrase", ts.host, url.Values{
+		"csrf":       {csrf},
+		"token":      {token},
+		"passphrase": {testPassphrase},
+		"back":       {"/m/r/" + created.ID},
+	})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("local passphrase form = %d %s", res.StatusCode, body)
+	}
+	if loc := res.Header.Get("Location"); !strings.HasPrefix(loc, "/m/r/"+created.ID) {
+		t.Fatalf("passphrase redirect = %q, want the mobile detail", loc)
+	}
+	st := ts.store.Status(created.ID)
+	if st.State != core.StateApproved || st.Decision == nil || st.Decision.Ceremony != core.CeremonyPassphrase {
+		t.Fatalf("state/decision = %+v", st)
+	}
+}
+
 func TestPassphraseProofAppliesDangerousDecision(t *testing.T) {
 	ts := newProdTestServer(t)
 	installPassphrase(t, ts, testPassphrase)
@@ -65,11 +127,18 @@ func TestPassphraseProofAppliesDangerousDecision(t *testing.T) {
 	if strings.Contains(page, "gatehouse-touch") {
 		t.Fatalf("passphrase-only page offered Touch ID:\n%s", page)
 	}
-	if strings.Contains(strings.ToLower(page), "<script") {
-		t.Fatalf("proof page must not contain JavaScript:\n%s", page)
+	if !strings.Contains(page, `<script src="/touch.js"`) {
+		t.Fatalf("proof page missing touch.js:\n%s", page)
 	}
-	if !strings.Contains(page, `http-equiv="refresh"`) || !strings.Contains(page, `content="2"`) {
-		t.Fatalf("proof page missing meta refresh:\n%s", page)
+	if strings.Contains(page, "<script>") || strings.Contains(page, "onclick=") {
+		t.Fatalf("proof page must not use inline JavaScript:\n%s", page)
+	}
+	if strings.Contains(page, `http-equiv="refresh"`) {
+		t.Fatalf("proof page must not meta-refresh:\n%s", page)
+	}
+	if !strings.Contains(page, `action="/r/`+created.ID+`/passphrase"`) ||
+		!strings.Contains(page, `name="passphrase"`) {
+		t.Fatalf("proof page missing the in-page passphrase form:\n%s", page)
 	}
 
 	// The context endpoint is generic and works without a touch key.

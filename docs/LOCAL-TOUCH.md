@@ -22,8 +22,10 @@ Security model: the proof material is local and non-synchronized. The helper
 displays the exact request context, asks for its proof, and posts it. The server
 pins or validates the proof in the state root (the agent cannot write it) before
 applying the decision. The helper must be run by the human; the Touch ID private
-key is in the login Keychain trusted to the helper executable, and the passphrase
-is typed only into the helper.
+key is in the login Keychain trusted to the helper executable. The shared
+passphrase is typed into the helper, or, when the human chooses, into the local
+proof page; either way it goes only over loopback, is never put in a URL, and is
+never written to a log.
 
 ## Option 1 — Touch ID
 
@@ -188,25 +190,37 @@ and invocation sha. TTL 5 minutes; single use across both helpers.
 Production execution `POST /r/:id/confirm`:
 
 - If `touch.pub` is valid **or** a valid `passphrase.json` exists, create one
-  single-use ceremony and render a no-JS “Confirm locally” page with the request
-  summary/verb/mode/hashes/note/expiry and every enrolled option:
-  - Touch ID: `./bin/gatehouse-touch confirm --token <token> --server <origin>`
-  - Passphrase: `./bin/gatehouse-passphrase confirm --token <token> --server <origin>`
-  Both commands carry the same token; the first proof to complete consumes it.
-  Include `--server http://localhost:<actual-port>` when the port is not 4137.
-  A `<meta http-equiv="refresh" content="2">` re-renders the page while the
-  ceremony is live and moves to the request detail once a helper posts a
-  verified proof (or the token expires).
-- If neither helper is enrolled but a WebAuthn passkey exists: keep the existing
-  WebAuthn confirm fallback.
+  single-use ceremony and render a server-rendered “Confirm locally” page with the
+  request summary/verb/mode/hashes/note/expiry and every available option:
+  - **Passphrase in the page** (when enrolled): a password field that posts to
+    `/r/:id/passphrase` over loopback. It uses the same CSRF, rate limit
+    (5 attempts / 5 minutes) and single-use token as the remote form. The page
+    works without JavaScript.
+  - **Touch ID in this browser** (only when a WebAuthn passkey is registered):
+    forces the existing WebAuthn confirm page. This is a passkey, which may be
+    backed by iCloud Keychain; it is not the local-only Keychain key. Label it
+    accordingly.
+  - **Local helpers in Terminal**:
+    `gatehouse-touch confirm --token <token> --server <origin>` and
+    `gatehouse-passphrase confirm --token <token> --server <origin>`, each with a
+    Copy button. Both commands carry the same token; the first proof to complete
+    consumes it. Include `--server http://localhost:<actual-port>` when the port
+    is not 4137.
+  - A small same-origin script (`/touch.js`) adds Copy and polls the confirm URL
+    without reloading, so a half-typed passphrase is not cleared. Without
+    JavaScript the form still works and the page simply does not auto-update.
+- If neither helper is enrolled but a WebAuthn passkey exists, or the human
+  explicitly chose browser Touch ID, use the WebAuthn confirm page.
 - If none of the three exists: render setup instructions for
   `./bin/gatehouse-touch enroll`, `./bin/gatehouse-passphrase set`, and the
   optional WebAuthn `/setup/passkey` (iCloud warning).
 - Dev mode unchanged: local-confirm checkbox.
 
-`GET /r/:id/confirm` still redirects to the request detail page; a GET is never a
-confirmation. Every execution response runs this proof flow, and
-`/r/:id/decision` is an alias for it so it cannot bypass the proof.
+A `GET /r/:id/confirm` is never a confirmation. While a ceremony is live it
+re-renders the same proof page (so the poll and a browser refresh keep it);
+once the token is consumed or expires it redirects to the request detail page.
+Every execution response runs this proof flow, and `/r/:id/decision` is an alias
+for it so it cannot bypass the proof.
 
 ## Build
 
