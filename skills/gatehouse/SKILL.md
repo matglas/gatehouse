@@ -116,6 +116,7 @@ gatehouse request runbook.yaml --wait   # prints GH-####, blocks up to 900s
 gatehouse request runbook.yaml          # returns immediately
 gatehouse status GH-####                # or: status GH-#### --json
 gatehouse wait GH-#### --timeout 300    # block later, default 300s
+gatehouse wait GH-#### --output        # also wait up to 60s for output approval
 ```
 
 The human decides in the UI: **Run · profile + step grants**, **Run · profile
@@ -138,8 +139,12 @@ withheld by default: set `retrieve_output: true` on every step whose successful
 output you need, then ask the human to click **Approve agent retrieval** on that
 step. A failed step is always eligible for that approval; a successful step is
 not without the flag. Until then `status` shows `retrieveRequested` and no
-`tail`. Never read `outputs/` from the state directory, and never claim output
-you were not given. Exit codes:
+`tail`. Prefer `gatehouse wait GH-#### --output` (or `request --wait --output`)
+when you need the output: after the request finishes it shows the human a
+60-second countdown on each eligible button and returns as soon as they click,
+or after the window with the same exit code and a withheld line. Never read
+`outputs/` from the state directory, and never claim output you were not given.
+Exit codes:
 
 - `0` succeeded · `10` denied/cancelled · `11` expired · `12` needs info ·
   `13` drifted (re-approval) · `14` pending (including `wait` timeout) · `20`

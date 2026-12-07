@@ -806,12 +806,17 @@ func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
 	steps := make([]PublicStep, len(status.Steps))
 	for i, st := range status.Steps {
 		approved := st.Retrieval != nil
+		// A failed step is always eligible: its output is diagnostic. A
+		// successful step is eligible only when the runbook asked for it.
+		eligible := !approved &&
+			(st.State == StepFailed || (st.State == StepOK && requested[st.Index]))
 		steps[i] = PublicStep{
 			Index:             st.Index,
 			State:             st.State,
 			Exit:              st.Exit,
 			RetrieveRequested: requested[st.Index],
 			RetrieveApproved:  approved,
+			RetrieveEligible:  eligible,
 		}
 		// Output crosses to the agent only after the human's approval.
 		if approved {

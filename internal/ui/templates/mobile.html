@@ -10,6 +10,7 @@
 <title>{{.Title}} · gatehouse</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>{{.Style}}</style>
+{{if .ExtraStyle}}<style>{{.ExtraStyle}}</style>{{end}}
 </head>
 <body class="m-body{{if .Framed}} framed{{end}}">
 {{if .Framed}}{{template "status_bar" .}}{{end}}
@@ -136,7 +137,8 @@
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <input type="hidden" name="step" value="{{$s.Index}}">
           <input type="hidden" name="back" value="/m/r/{{$.Request.ID}}">
-          <button class="m-btn share" type="submit">Approve agent retrieval</button>
+          <button class="m-btn share{{if $.OutputWaitActive}} gh-countdown{{end}}" type="submit">Approve agent retrieval{{if $.OutputWaitActive}}<span class="gh-countdown-fill" aria-hidden="true"></span>{{end}}</button>
+          {{if $.OutputWaitActive}}<p class="m-fine">agent is waiting for this approval</p>{{end}}
         </form>
         {{else if $s.RetrieveApproved}}<p class="m-fine">agent retrieval approved</p>{{end}}
       </li>

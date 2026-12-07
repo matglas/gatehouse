@@ -70,9 +70,9 @@ const usage = `gatehouse — ask a human, once
 
 Agent commands (talk to a running 'gatehouse serve' over its socket):
 
-  gatehouse request [runbook.yaml] [--file -] [--denial GH-…]
+  gatehouse request [runbook.yaml] [--file -] [--denial GH-…] [--wait [--output]]
   gatehouse status <id> [--json]
-  gatehouse wait <id> [--timeout 300]
+  gatehouse wait <id> [--timeout 300] [--output]
   gatehouse reply <id> --text "…"
   gatehouse cancel <id>
   gatehouse whoami

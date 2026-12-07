@@ -28,12 +28,14 @@ const defaultWaitSeconds = 300
 
 const usage = `gatehouse — ask a human, once
 
-  gatehouse request [runbook.yaml] [--file -] [--denial GH-…]
+  gatehouse request [runbook.yaml] [--file -] [--denial GH-…] [--wait [--output]]
       File a frozen runbook. Prints the request id. Reads stdin when piped.
+      --wait blocks up to 900s; --output also waits for retrieval approval.
   gatehouse status <id> [--json]
       Your request's state and the human's note. No audit access.
-  gatehouse wait <id> [--timeout 300]
-      Block until a decision or terminal outcome.
+  gatehouse wait <id> [--timeout 300] [--output]
+      Block until a decision or terminal outcome. --output also waits up to
+      60s for the human to approve agent retrieval of the step output.
   gatehouse reply <id> --text "…"
       Add an agent message to the thread.
   gatehouse reply <id> <runbook.yaml>
@@ -234,6 +236,9 @@ func writeTokenFile(session, token string) error {
 /* ── request ───────────────────────────────────────────── */
 
 func runRequest(ctx context.Context, c *client.Client, session, token string, argv []string, stdout io.Writer) (int, error) {
+	if has(argv, "--output") && !has(argv, "--wait") {
+		return 0, fail(core.ExitInvalid, "--output requires --wait")
+	}
 	prov := provenance()
 	source := "explicit"
 	var trigger map[string]any
@@ -294,7 +299,7 @@ func runRequest(ctx context.Context, c *client.Client, session, token string, ar
 		if tok, ok := res["token"].(string); ok {
 			waitToken = tok
 		}
-		return waitFor(ctx, c, id, waitToken, 900, stdout)
+		return waitFor(ctx, c, id, waitToken, 900, stdout, has(argv, "--output"))
 	}
 	return 0, nil
 }
@@ -335,16 +340,19 @@ func runWait(ctx context.Context, c *client.Client, token string, argv []string,
 			seconds = v
 		}
 	}
-	return waitFor(ctx, c, id, token, seconds, stdout)
+	return waitFor(ctx, c, id, token, seconds, stdout, has(argv, "--output"))
 }
 
 // waitFor polls status every two seconds until a decision or terminal outcome.
-func waitFor(ctx context.Context, c *client.Client, id, token string, timeoutS float64, stdout io.Writer) (int, error) {
+// With output true it asks over output.await, and once the request is terminal
+// it waits out the human's retrieval-approval window (at most 60s) for every
+// still-eligible step before printing the final status.
+func waitFor(ctx context.Context, c *client.Client, id, token string, timeoutS float64, stdout io.Writer, output bool) (int, error) {
 	timeout := time.Duration(timeoutS * float64(time.Second))
 	deadline := time.Now().Add(timeout)
 
 	for {
-		s, err := callStatus(ctx, c, id, token)
+		s, err := callStatusOp(ctx, c, id, token, output)
 		if err != nil {
 			return 0, err
 		}
@@ -355,6 +363,18 @@ func waitFor(ctx context.Context, c *client.Client, id, token string, timeoutS f
 		state := core.State(replyText(s, "state"))
 		if core.Terminal(state) || state == core.StateNeedsInfo ||
 			state == core.StateDrifted || state == core.StatePaused {
+			if output && core.Terminal(state) {
+				var timedOut bool
+				s, timedOut, err = waitForOutput(ctx, c, id, token, s)
+				if err != nil {
+					return 0, err
+				}
+				printStatus(stdout, s, false)
+				if timedOut {
+					fmt.Fprintln(stdout, "output withheld · no retrieval approval within 60s")
+				}
+				return core.ExitForState(state), nil
+			}
 			printStatus(stdout, s, false)
 			return core.ExitForState(state), nil
 		}
@@ -369,8 +389,81 @@ func waitFor(ctx context.Context, c *client.Client, id, token string, timeoutS f
 	}
 }
 
+// waitForOutput polls until no step is still eligible for retrieval approval
+// or the server's window closes. A plain status poll keeps the window's
+// presence alive without ever arming a new one.
+func waitForOutput(ctx context.Context, c *client.Client, id, token string, s map[string]any) (map[string]any, bool, error) {
+	if !hasRetrieveEligible(s) {
+		return s, false, nil
+	}
+	deadline := time.Now().Add(time.Second)
+	if until := int64Field(s["outputWaitUntil"]); until > 0 {
+		deadline = time.UnixMilli(until)
+	}
+	for hasRetrieveEligible(s) {
+		if !time.Now().Before(deadline) {
+			return s, true, nil
+		}
+		pause := 2 * time.Second
+		if remaining := time.Until(deadline); remaining < pause {
+			pause = remaining
+		}
+		if pause > 0 {
+			if err := sleepCtx(ctx, pause); err != nil {
+				return s, false, err
+			}
+		}
+		next, err := callStatusOp(ctx, c, id, token, false)
+		if err != nil {
+			return s, false, err
+		}
+		if !isOK(next) {
+			return s, false, replyFailure(next, "status unavailable")
+		}
+		s = next
+	}
+	return s, false, nil
+}
+
+func hasRetrieveEligible(s map[string]any) bool {
+	steps, ok := s["steps"].([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range steps {
+		st, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if eligible, _ := st["retrieveEligible"].(bool); eligible {
+			return true
+		}
+	}
+	return false
+}
+
+func int64Field(v any) int64 {
+	switch n := v.(type) {
+	case float64:
+		return int64(n)
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	}
+	return 0
+}
+
 func callStatus(ctx context.Context, c *client.Client, id, token string) (map[string]any, error) {
-	msg := map[string]any{"op": "status", "id": id}
+	return callStatusOp(ctx, c, id, token, false)
+}
+
+func callStatusOp(ctx context.Context, c *client.Client, id, token string, output bool) (map[string]any, error) {
+	op := "status"
+	if output {
+		op = "output.await"
+	}
+	msg := map[string]any{"op": op, "id": id}
 	putToken(msg, token)
 	return c.Call(ctx, msg, client.DefaultTimeout)
 }

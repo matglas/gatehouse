@@ -713,6 +713,46 @@ func TestPublicStatusWithholdsTailUntilApproved(t *testing.T) {
 	}
 }
 
+func TestPublicStatusRetrieveEligible(t *testing.T) {
+	s := newStore(t)
+	cwd := t.TempDir()
+	token := s.IssueToken("ses-test")
+	exit := 0
+
+	requested := createOK(t, s, cwd, jsonDoc(t, map[string]any{"steps": []any{map[string]any{
+		"name": "asked", "run": []any{"/bin/echo", "hi"}, "retrieve_output": true,
+	}}}))
+	st := *s.Status(requested.ID)
+	st.Steps = []StepResult{{Index: 0, State: StepOK, Exit: &exit, Tail: "out"}}
+	st.State = StateSucceeded
+	if err := s.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ := s.PublicStatus(requested.ID, token)
+	if !ps.Steps[0].RetrieveEligible {
+		t.Fatalf("requested successful step is not eligible: %+v", ps.Steps[0])
+	}
+	if ok, msg := s.ApproveRetrieval(requested.ID, 0, "matthias"); !ok {
+		t.Fatalf("ApproveRetrieval: %s", msg)
+	}
+	ps, _ = s.PublicStatus(requested.ID, token)
+	if ps.Steps[0].RetrieveEligible {
+		t.Fatalf("approved step still eligible: %+v", ps.Steps[0])
+	}
+
+	plain := createOK(t, s, cwd, jsonDoc(t, nil))
+	st = *s.Status(plain.ID)
+	st.Steps = []StepResult{{Index: 0, State: StepOK, Exit: &exit, Tail: "secret"}}
+	st.State = StateSucceeded
+	if err := s.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ = s.PublicStatus(plain.ID, token)
+	if ps.Steps[0].RetrieveEligible {
+		t.Fatalf("unrequested successful step is eligible: %+v", ps.Steps[0])
+	}
+}
+
 func TestRetrievalPolicyForFailuresAndUnrequestedSuccess(t *testing.T) {
 	s := newStore(t)
 	cwd := t.TempDir()

@@ -45,6 +45,15 @@ nothing, writes no decision record, and can be repeated (a repeat is a no-op).
 - The agent receives the same bounded 4 KiB tail the UI shows; the full output
   stays in `outputs/GH-####/NN.log`.
 
+`gatehouse wait <id> --output` (or `request --wait --output`) keeps the agent
+around after the request is terminal: it asks the server to show a 60-second
+countdown on each still-eligible retrieval button and polls until every one is
+approved or the window closes. The window is a single in-memory nudge for the
+human, kept alive only while the CLI polls (a 10-second presence lease); it is
+not a grant, is not journaled, and never approves anything. On timeout the CLI
+prints the status plus `output withheld · no retrieval approval within 60s` and
+still exits with the request's outcome code.
+
 ## Execution approvals
 
 All three execution approvals share the same binding and lifecycle:

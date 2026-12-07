@@ -278,6 +278,19 @@ main > .card + .card { margin-top: 14px; }
 .retrieve .btn { width: auto; }
 .retrieve .fine { margin: 0; }
 
+/* The retrieval-approval countdown: a 2px bar along the button's bottom edge
+   that drains right to left. The per-request animation rule is injected by the
+   server (it knows the remaining time) and hashed into the CSP. */
+.gh-countdown { position: relative; overflow: hidden; }
+.gh-countdown .gh-countdown-fill {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: var(--blue); transform-origin: left; pointer-events: none;
+}
+@keyframes gh-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .gh-countdown .gh-countdown-fill { display: none; }
+}
+
 .checkpoint {
   margin: 4px 0 4px 50px; padding: 7px 11px;
   border: 1px dashed #4a3c1e; border-radius: 6px;

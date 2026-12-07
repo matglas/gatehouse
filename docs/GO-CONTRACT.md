@@ -84,12 +84,14 @@ Records and views (JSON tags are part of the contract):
 - `Provenance{Agent, Pane, Workspace, Session, Host, Cwd, CapSha, UID}`
 - `RequestRecord`, `StepResult`, `StatusRecord`, `DecisionRecord`
 - `PublicStatus{ID, State, Updated, Note, PausedFrom, Error, Drift, Steps}`,
-  `PublicStep{Index, State, Exit, RetrieveRequested, RetrieveApproved, Tail}`.
+  `PublicStep{Index, State, Exit, RetrieveRequested, RetrieveApproved,
+  RetrieveEligible, Tail}`.
   `Tail` is present only after the human approved agent retrieval for that
   step (`status/GH-####.json` `steps[].retrieval`). A failed step is always
   eligible for approval; a successful step only when its runbook set
-  `retrieve_output`. Output crosses to the agent over the token-scoped socket,
-  never through a grant on `outputs/`.
+  `retrieve_output`; `RetrieveEligible` is true while approval is still
+  possible and not yet given. Output crosses to the agent over the token-scoped
+  socket, never through a grant on `outputs/`.
 
 Display helpers: `CountsOf([]Request) Counts`, `Ago(ms)`, `Clock(ms)`,
 `Stamp(ms)`, `NewMessage(who, text, at)`, `DriftFrom(summary, was, now)`,

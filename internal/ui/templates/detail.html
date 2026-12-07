@@ -58,8 +58,8 @@
             <form method="post" action="/r/{{$.Request.ID}}/retrieve" class="retrieve">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
               <input type="hidden" name="step" value="{{$s.Index}}">
-              <button class="btn share" type="submit">Approve agent retrieval</button>
-              <span class="fine">share this step's output with {{$.Request.Agent}}</span>
+              <button class="btn share{{if $.OutputWaitActive}} gh-countdown{{end}}" type="submit">Approve agent retrieval{{if $.OutputWaitActive}}<span class="gh-countdown-fill" aria-hidden="true"></span>{{end}}</button>
+              {{if $.OutputWaitActive}}<span class="fine">agent is waiting for this approval</span>{{else}}<span class="fine">share this step's output with {{$.Request.Agent}}</span>{{end}}
             </form>
             {{else if $s.RetrieveApproved}}
             <p class="fine">agent retrieval approved{{if $s.RetrievedBy}} by {{$s.RetrievedBy}}{{end}}</p>

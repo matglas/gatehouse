@@ -222,6 +222,15 @@ a { color: var(--blue); text-decoration: none; }
 .m-btn.share:active { background: #182838; }
 .m-retrieve { margin-top: 10px; }
 .m-retrieve .m-btn { width: auto; height: 40px; font-size: 13px; padding: 0 14px; }
+.gh-countdown { position: relative; overflow: hidden; }
+.gh-countdown .gh-countdown-fill {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: #5fa8ef; transform-origin: left; pointer-events: none;
+}
+@keyframes gh-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .gh-countdown .gh-countdown-fill { display: none; }
+}
 
 .m-more { position: relative; }
 .m-more summary { list-style: none; }

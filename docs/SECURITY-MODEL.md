@@ -125,6 +125,12 @@ its runbook set `retrieve_output`. Each approval is stored in
 `retrieval.approved`. The full output stays in `outputs/GH-####/NN.log` under the
 state root and never crosses to the agent.
 
+`gatehouse wait --output` may arm a 60-second, in-memory display window so the
+human sees which retrieval button the waiting agent needs. It is advisory only:
+it survives while the CLI polls (10-second presence lease), is never journaled,
+cannot approve anything, and disappears on restart. The human's click remains
+the only disclosure event.
+
 ### Loopback
 
 Loopback (`localhost`, `127.0.0.1`, `::1`) is unauthenticated. The trust boundary

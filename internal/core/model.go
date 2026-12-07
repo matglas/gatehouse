@@ -374,7 +374,10 @@ type PublicStep struct {
 	Exit              *int      `json:"exit,omitempty"`
 	RetrieveRequested bool      `json:"retrieveRequested,omitempty"`
 	RetrieveApproved  bool      `json:"retrieveApproved,omitempty"`
-	Tail              string    `json:"tail,omitempty"`
+	// RetrieveEligible is true while the human could still approve retrieval
+	// and has not: the step finished and is either failed or asked for it.
+	RetrieveEligible bool   `json:"retrieveEligible,omitempty"`
+	Tail             string `json:"tail,omitempty"`
 }
 
 // PublicStatus is the token-scoped status returned to an agent.

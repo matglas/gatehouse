@@ -156,6 +156,10 @@ type Server struct {
 
 	setupMu sync.Mutex
 	setups  map[string]*setupCeremony
+
+	// outputWaits is the in-memory retrieval-approval window armed by
+	// `gatehouse wait --output`.
+	outputWaits *outputWaits
 }
 
 // New builds a UI server over store. Zero values in cfg fall back to the same
@@ -212,6 +216,7 @@ func New(store *core.Store, cfg Config) *Server {
 		setups:         make(map[string]*setupCeremony),
 
 		passphraseSetupRate: make(map[string][]time.Time),
+		outputWaits:         newOutputWaits(),
 	}
 	s.verifier = &realVerifier{server: s}
 	return s

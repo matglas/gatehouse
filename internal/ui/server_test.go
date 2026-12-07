@@ -1065,6 +1065,116 @@ func TestApproveAgentRetrieval(t *testing.T) {
 	}
 }
 
+func TestOutputAwaitArmsOneWindow(t *testing.T) {
+	ts := newTestServer(t)
+	created := ts.create(t, "ses-output", map[string]any{
+		"steps": []any{map[string]any{
+			"name": "ask", "run": []string{"/bin/echo", "hi"}, "timeout": "10s",
+			"retrieve_output": true,
+		}},
+	})
+	token := ts.store.IssueToken("ses-output")
+
+	// Nothing to wait for while the request is still open.
+	reply := ts.rpc(t, map[string]any{"op": "output.await", "id": created.ID, "token": token})
+	if _, ok := reply["outputWaitUntil"]; ok {
+		t.Fatalf("armed a window before the request was terminal: %v", reply)
+	}
+
+	st := *ts.store.Status(created.ID)
+	exit := 0
+	st.Steps = []core.StepResult{{Index: 0, State: core.StepOK, Exit: &exit, Tail: "hello from the step"}}
+	st.State = core.StateSucceeded
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+
+	reply = ts.rpc(t, map[string]any{"op": "output.await", "id": created.ID, "token": token})
+	until, ok := reply["outputWaitUntil"].(int64)
+	if !ok || until <= time.Now().UnixMilli() {
+		t.Fatalf("output.await did not arm a window: %v", reply)
+	}
+
+	// A second await refreshes presence but never extends the window.
+	reply = ts.rpc(t, map[string]any{"op": "output.await", "id": created.ID, "token": token})
+	if got, _ := reply["outputWaitUntil"].(int64); got != until {
+		t.Fatalf("window extended: %d -> %d", until, got)
+	}
+
+	// A plain status poll reports the window so the CLI can keep the presence
+	// lease alive, and the detail page renders the countdown with a hashed
+	// per-request style rule.
+	reply = ts.rpc(t, map[string]any{"op": "status", "id": created.ID, "token": token})
+	if got, _ := reply["outputWaitUntil"].(int64); got != until {
+		t.Fatalf("status did not report the window: %v", reply)
+	}
+	_, html, headers := ts.get(t, "/r/"+created.ID)
+	if !strings.Contains(html, "gh-countdown") || !strings.Contains(html, "agent is waiting for this approval") {
+		t.Fatal("detail page has no retrieval countdown")
+	}
+	if !strings.Contains(html, ".gh-countdown .gh-countdown-fill{animation:gh-countdown 60s linear forwards;animation-delay:-") {
+		t.Fatalf("detail page is missing the per-request animation rule:\n%s", html)
+	}
+	if csp := headers.Get("Content-Security-Policy"); strings.Count(csp, "sha256-") != 2 {
+		t.Fatalf("dynamic style hash is not in the CSP: %q", csp)
+	}
+	_, mobileHTML, mobileHeaders := ts.get(t, "/m/r/"+created.ID)
+	if !strings.Contains(mobileHTML, "gh-countdown") {
+		t.Fatal("mobile detail has no retrieval countdown")
+	}
+	if csp := mobileHeaders.Get("Content-Security-Policy"); strings.Count(csp, "sha256-") != 2 {
+		t.Fatalf("mobile dynamic style hash is not in the CSP: %q", csp)
+	}
+
+	// Approving retrieval ends the wait.
+	if ok, msg := ts.store.ApproveRetrieval(created.ID, 0, "tester"); !ok {
+		t.Fatalf("ApproveRetrieval: %s", msg)
+	}
+	reply = ts.rpc(t, map[string]any{"op": "output.await", "id": created.ID, "token": token})
+	if _, ok := reply["outputWaitUntil"]; ok {
+		t.Fatalf("window survived the approval: %v", reply)
+	}
+}
+
+func TestOutputWaitPresenceExpires(t *testing.T) {
+	ts := newTestServer(t)
+	created := ts.create(t, "ses-presence", nil)
+	st := *ts.store.Status(created.ID)
+	exit := 1
+	st.Steps = []core.StepResult{{Index: 0, State: core.StepFailed, Exit: &exit, Tail: "boom"}}
+	st.State = core.StateFailed
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	token := ts.store.IssueToken("ses-presence")
+	ts.rpc(t, map[string]any{"op": "output.await", "id": created.ID, "token": token})
+
+	// No poll for longer than the presence lease: the countdown is gone.
+	ts.srv.outputWaits.mu.Lock()
+	ts.srv.outputWaits.entries[created.ID].lastSeen = time.Now().Add(-outputWaitPresence - time.Second)
+	ts.srv.outputWaits.mu.Unlock()
+	if _, live := ts.srv.outputWaits.window(created.ID); live {
+		t.Fatal("window outlived the waiting CLI")
+	}
+	reply := ts.rpc(t, map[string]any{"op": "status", "id": created.ID, "token": token})
+	if _, ok := reply["outputWaitUntil"]; ok {
+		t.Fatalf("status revived a stale window: %v", reply)
+	}
+}
+
+func (ts *testServer) rpc(t *testing.T, msg map[string]any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, ok := ts.srv.rpc(raw).(map[string]any)
+	if !ok {
+		t.Fatalf("rpc %s returned %T", raw, ts.srv.rpc(raw))
+	}
+	return reply
+}
+
 func TestRetrievalButtonFollowsPolicy(t *testing.T) {
 	ts := newTestServer(t)
 	// Successful step, no runbook request: no button.

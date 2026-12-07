@@ -475,6 +475,45 @@ func TestWaitTerminalAndTimeout(t *testing.T) {
 	})
 }
 
+func TestWaitOutputReturnsApprovedTail(t *testing.T) {
+	setupUI(t, simpleHandler(map[string]map[string]any{
+		"output.await": {
+			"ok": true, "id": "GH-1001", "state": "succeeded",
+			"steps": []map[string]any{
+				{"index": 0, "state": "ok", "exit": 0, "retrieveApproved": true, "tail": "hello"},
+			},
+		},
+	}))
+	code, out, errOut := runCLI(t, "wait", "GH-1001", "--timeout", "30", "--output")
+	if code != core.ExitOK {
+		t.Fatalf("code = %d, stderr = %q", code, errOut)
+	}
+	want := "GH-1001 succeeded\nstep 1 ok · exit 0\n  hello\n"
+	if out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+}
+
+func TestWaitOutputTimeoutKeepsExitCode(t *testing.T) {
+	setupUI(t, simpleHandler(map[string]map[string]any{
+		"output.await": {
+			"ok": true, "id": "GH-1001", "state": "succeeded", "outputWaitUntil": 1,
+			"steps": []map[string]any{
+				{"index": 0, "state": "ok", "exit": 0, "retrieveRequested": true, "retrieveEligible": true},
+			},
+		},
+	}))
+	code, out, errOut := runCLI(t, "wait", "GH-1001", "--timeout", "30", "--output")
+	if code != core.ExitOK {
+		t.Fatalf("code = %d, stderr = %q", code, errOut)
+	}
+	want := "GH-1001 succeeded\nstep 1 ok · exit 0\n  output withheld · the human can approve agent retrieval in the UI\n" +
+		"output withheld · no retrieval approval within 60s\n"
+	if out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+}
+
 func writeRunbook(t *testing.T, dir string) (string, string) {
 	t.Helper()
 	doc := `{"gatehouse":1,"summary":"echo","mode":"sandboxed","steps":[{"name":"echo","run":["/bin/echo","hi"]}]}`
@@ -645,6 +684,48 @@ func TestRequestWaitUsesReturnedToken(t *testing.T) {
 	}
 	if out != "GH-1004\nGH-1004 succeeded\n" {
 		t.Fatalf("stdout = %q", out)
+	}
+}
+
+func TestRequestWaitOutputUsesOutputAwait(t *testing.T) {
+	setupUI(t, func(msg map[string]any) (map[string]any, bool) {
+		switch msg["op"] {
+		case "hello":
+			return map[string]any{"ok": true, "token": "tok-hello"}, true
+		case "request":
+			return map[string]any{"ok": true, "id": "GH-1006", "token": "tok-request"}, true
+		case "output.await":
+			if msg["token"] != "tok-request" {
+				return map[string]any{"ok": false, "error": "wrong token", "code": 30}, true
+			}
+			return map[string]any{"ok": true, "id": "GH-1006", "state": "succeeded"}, true
+		}
+		return map[string]any{"ok": false, "error": "unexpected"}, true
+	})
+	file := filepath.Join(t.TempDir(), "runbook.json")
+	if err := os.WriteFile(file, []byte(`{"gatehouse":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "request", file, "--wait", "--output")
+	if code != core.ExitOK {
+		t.Fatalf("code = %d, stderr = %q", code, errOut)
+	}
+	if out != "GH-1006\nGH-1006 succeeded\n" {
+		t.Fatalf("stdout = %q", out)
+	}
+}
+
+func TestRequestOutputNeedsWait(t *testing.T) {
+	setupUI(t, simpleHandler(map[string]map[string]any{
+		"hello": {"ok": true, "token": "tok-1"},
+	}))
+	file := filepath.Join(t.TempDir(), "runbook.json")
+	if err := os.WriteFile(file, []byte(`{"gatehouse":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runCLI(t, "request", file, "--output")
+	if code != core.ExitInvalid || !strings.Contains(errOut, "--output requires --wait") {
+		t.Fatalf("code = %d, stderr = %q", code, errOut)
 	}
 }
 

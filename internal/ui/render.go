@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/matglas/gatehouse/internal/core"
 )
@@ -107,6 +108,11 @@ type pageData struct {
 	Dev               bool
 	PasskeyRegistered bool
 	LocalhostURL      string
+	// Retrieval countdown: OutputWaitActive is set while an agent is waiting
+	// for this request's step output to be approved. ExtraStyle is the
+	// per-request animation rule, hashed into the CSP.
+	OutputWaitActive bool
+	ExtraStyle       template.CSS
 	// Remote session state. LoggedIn is true only for an authenticated
 	// non-loopback request; loopback never needs or shows a login.
 	LoggedIn bool
@@ -681,7 +687,55 @@ func (s *Server) renderDetail(w http.ResponseWriter, req *http.Request, view cor
 			data.WatchNewest = views[0].ID
 		}
 	}
+	s.decorateOutputWait(&data, view)
 	s.render(w, http.StatusOK, "detail.html", data)
+}
+
+// decorateOutputWait adds the retrieval-approval countdown while an agent's
+// `wait --output` window is live. The animation is a per-request CSS rule, so
+// its hash joins the page's style-src; loading the page mid-window resumes the
+// bar at the right position via a negative animation delay.
+func (s *Server) decorateOutputWait(data *pageData, view core.Request) {
+	eligible := false
+	for _, st := range view.Steps {
+		if st.RetrieveEligible {
+			eligible = true
+			break
+		}
+	}
+	if !eligible {
+		return
+	}
+	until, live := s.outputWaits.window(view.ID)
+	if !live {
+		return
+	}
+	remaining := time.Until(time.UnixMilli(until))
+	if remaining <= 0 {
+		return
+	}
+	total := int(outputWaitWindow.Seconds())
+	secs := int(math.Ceil(remaining.Seconds()))
+	if secs > total {
+		secs = total
+	}
+	elapsed := total - secs
+	css := fmt.Sprintf(".gh-countdown .gh-countdown-fill{animation:gh-countdown %ds linear forwards;animation-delay:-%ds}", total, elapsed)
+	data.ExtraStyle = template.CSS(css)
+	data.CSP = withStyleHash(data.CSP, css)
+	data.OutputWaitActive = true
+	// One reload when the window closes clears the countdown and the waiting
+	// text; the bar itself is the countdown, so nothing polls per second. An
+	// existing refresh (an approval queued for the executor) stays faster.
+	if data.Refresh == 0 {
+		data.Refresh = secs
+	}
+}
+
+// withStyleHash appends an inline style block's hash to a CSP's style-src so
+// the page can carry one dynamic rule without unsafe-inline.
+func withStyleHash(csp, css string) string {
+	return strings.Replace(csp, "style-src", "style-src 'sha256-"+cspStyleHash([]byte(css))+"'", 1)
 }
 
 func (s *Server) renderAudit(w http.ResponseWriter, r *http.Request, flash string) {
@@ -730,6 +784,7 @@ func (s *Server) renderMobileDetail(w http.ResponseWriter, r *http.Request, view
 	if view.State == core.StateApproved {
 		data.Refresh = 2
 	}
+	s.decorateOutputWait(&data, view)
 	s.render(w, http.StatusOK, "mobile_detail.html", data)
 }
 

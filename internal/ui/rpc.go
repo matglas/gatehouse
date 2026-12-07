@@ -99,6 +99,9 @@ func (s *Server) rpc(line []byte) any {
 	case "status":
 		return s.rpcStatus(msg)
 
+	case "output.await":
+		return s.rpcOutputAwait(msg)
+
 	case "message":
 		if !s.store.AddAgentMessage(msg.ID, msg.Token, msg.Text) {
 			return rpcErr("not found, not yours, or empty", core.ExitInvalid)
@@ -279,6 +282,34 @@ func (s *Server) rpcStatus(msg rpcMsg) any {
 	if !ok {
 		return rpcErr("not found or not yours", core.ExitInvalid)
 	}
+	out := statusReply(status)
+	// Refreshing an armed window keeps the UI countdown honest: it lives only
+	// while the waiting CLI keeps polling.
+	if until, live := s.outputWaits.touch(msg.ID); live {
+		out["outputWaitUntil"] = until
+	}
+	return out
+}
+
+// rpcOutputAwait is status plus the retrieval-approval window. Once the
+// request is terminal and a step is still eligible for retrieval, the first
+// call arms a single 60-second window (never extended by later calls) so the
+// UI can show the human that an agent is waiting. It approves nothing: only
+// the human's click does that.
+func (s *Server) rpcOutputAwait(msg rpcMsg) any {
+	status, ok := s.store.PublicStatus(msg.ID, msg.Token)
+	if !ok {
+		return rpcErr("not found or not yours", core.ExitInvalid)
+	}
+	out := statusReply(status)
+	if !core.Terminal(status.State) || !anyRetrieveEligible(status.Steps) {
+		return out
+	}
+	out["outputWaitUntil"] = s.outputWaits.arm(msg.ID)
+	return out
+}
+
+func statusReply(status *core.PublicStatus) map[string]any {
 	out := map[string]any{
 		"ok":      true,
 		"id":      status.ID,
@@ -299,6 +330,15 @@ func (s *Server) rpcStatus(msg rpcMsg) any {
 		out["drift"] = status.Drift
 	}
 	return out
+}
+
+func anyRetrieveEligible(steps []core.PublicStep) bool {
+	for _, st := range steps {
+		if st.RetrieveEligible {
+			return true
+		}
+	}
+	return false
 }
 
 func rpcErr(message string, code int) map[string]any {

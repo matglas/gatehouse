@@ -8,6 +8,11 @@ All notable changes to gatehouse are documented here. The format follows
 
 ### Added
 
+- `gatehouse wait <id> --output` and `gatehouse request --wait --output`: after
+  the request is terminal, wait up to 60 seconds for the human to approve agent
+  retrieval of step output. The detail page shows a countdown bar on each
+  eligible button while the CLI is waiting; the window is in-memory and the
+  human's click is still the only approval.
 - Hash-chained journal (`v`, `prev`, `hash`) with a Merkle checkpoint every
   1000 entries, a `journal.head.json` anchor written after every append, and the
   approval-time head copied into each execution decision record.
