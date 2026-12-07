@@ -9,6 +9,8 @@
   <div class="head-badges">{{template "badge" .Request.State}}{{template "chips" .Request}}</div>
 </section>
 
+{{template "proof_timer" .}}
+
 <div class="card decision">
   <h3>Touch ID / passkey</h3>
   <p class="lead">This approval will run the frozen runbook. It is bound to the exact request, verb, and bytes below.</p>
@@ -28,10 +30,11 @@
        data-finish="{{.FinishURL}}"
        data-redirect="/r/{{.Request.ID}}">
     <p id="gatehouse-status" role="status">Waiting for Touch ID / passkey…</p>
-    <button id="gatehouse-retry" class="btn primary" type="button">Try again</button>
+    <button id="gatehouse-retry" class="btn primary" type="button" data-proof-approve>Try again</button>
   </div>
   <noscript><p class="fine warn">This confirmation needs JavaScript and a platform authenticator. Open it on <span class="mono">{{.LocalhostURL}}/r/{{.Request.ID}}</span>.</p></noscript>
-  <p class="fine">Cancel and return to <a href="/r/{{.Request.ID}}">the request</a>. Proof expires in five minutes and works once.</p>
+  <p class="fine">Cancel and return to <a href="/r/{{.Request.ID}}">the request</a>. This proof is single use.</p>
 </div>
+<script src="/countdown.js" defer></script>
 <script src="/confirm.js" defer></script>
 {{template "foot" .}}{{end}}

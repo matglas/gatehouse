@@ -13,7 +13,7 @@
 </section>
 
 {{with .Request.Drift}}{{template "drift_banner" .}}{{end}}
-{{if eq .Request.State "running"}}{{template "progress" .Request}}{{end}}
+{{if progressVisible .Request}}<div class="progress-sticky">{{template "progress" .Request}}</div>{{end}}
 {{if eq .Request.Mode "host"}}<div class="banner host"><strong>Runs outside nono.</strong> {{if .Request.ModeReason}}{{.Request.ModeReason}}{{else}}the operation is not expressible as a profile grant{{end}} — every step executes directly as you. Requires a verified proof: Touch ID or the shared passphrase on the Mac, or the shared passphrase per approval from a remote session.</div>{{end}}
 
 <div class="cols">
@@ -38,7 +38,7 @@
         <span class="tag">{{if eq .Request.Mode "host"}}execution · host (no sandbox){{else}}execution · nono per step{{end}} · {{len .Request.Steps}} step{{if ne (len .Request.Steps) 1}}s{{end}}</span>
       </div>
       <ol class="steps">
-        {{range $i, $s := .Request.Steps}}<li class="step s-{{$s.State}}">
+        {{range $i, $s := .Request.Steps}}<li class="step s-{{$s.State}}" id="step-{{$s.Index}}" data-step="{{$s.Index}}">
           <div class="step-num">{{stepNum $i}}</div>
           <div class="step-body">
             <div class="step-head">
@@ -53,7 +53,11 @@
             </div>
             {{if $s.Note}}<div class="step-note">{{$s.Note}}</div>{{end}}
             {{if $s.RetrieveRequested}}<div class="step-note">runbook requests agent retrieval of this step's output</div>{{end}}
-            {{with $s.Result}}{{if .Tail}}<pre class="step-out">{{.Tail}}</pre>{{end}}{{end}}
+            {{if eq $s.State "running"}}<div class="term">
+              <div class="term-head"><span class="term-dot"></span><span>live · step {{stepNum $i}} · {{$s.Title}}</span></div>
+              <pre class="term-body" data-live-step="{{$s.Index}}" aria-live="off">{{if $s.Live}}{{$s.Live}}{{else}}waiting for output…{{end}}</pre>
+            </div>{{end}}
+            {{with $s.Result}}{{if .Tail}}<div class="out-head">output · step {{stepNum $i}} · exit {{.Code}} · {{.Ms}}ms</div><pre class="step-out">{{.Tail}}</pre>{{end}}{{end}}
             {{if $s.RetrieveEligible}}
             <form method="post" action="/r/{{$.Request.ID}}/retrieve" class="retrieve">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -139,6 +143,8 @@
     </div>
   </aside>
 </div>
+{{if or .Live .Focus}}<div id="gh-detail" hidden data-live-url="{{.LiveURL}}" data-state="{{.Request.State}}" data-focus="{{.Focus}}"></div>
+<script src="/detail.js" defer></script>{{end}}
 {{if .Watch}}<div id="gh-watch" hidden data-version-url="{{.WatchURL}}" data-newest="{{.WatchNewest}}" data-total="{{.WatchTotal}}" data-seconds="{{.WatchSeconds}}" data-return="/"></div>
 <script src="/watch.js"></script>{{end}}
 {{template "foot" .}}{{end}}
@@ -147,7 +153,7 @@
 
 {{define "decision"}}{{with .Request}}
 {{if not (openState .State)}}
-<div class="card decision">
+<div class="card decision" id="gh-end">
   <h3>Decision</h3>
   {{if eq .State "succeeded"}}<p class="fine">ran · {{len .Steps}} step{{if ne (len .Steps) 1}}s{{end}} ok</p>{{else if eq .State "failed"}}<p class="fine warn">failed · see the runbook output</p>{{else if eq .State "indeterminate"}}<p class="fine warn">indeterminate · the executor lost the result</p>{{else if eq .State "paused"}}<p class="fine">paused at a checkpoint · the remaining steps need a new response</p>{{end}}
   {{with .Decision}}
@@ -165,7 +171,7 @@
   <p class="fine">{{if eq .State "running"}}lease held by the in-process executor · heartbeat 10s{{else if eq .State "approved"}}approved · waiting for the executor to claim it{{else}}closed{{end}}</p>
 </div>
 {{else}}
-<div class="card decision">
+<div class="card decision" id="gh-call">
   <h3>Your call</h3>
   {{if eq .State "paused"}}<div class="banner"><strong>Paused after the checkpoint step.</strong> The remaining steps need a new response.</div>{{end}}
   <form method="post" action="/r/{{.ID}}/confirm">

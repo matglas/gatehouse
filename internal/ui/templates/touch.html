@@ -9,6 +9,8 @@
   <div class="head-badges">{{template "badge" .Request.State}}{{template "chips" .Request}}</div>
 </section>
 
+{{template "proof_timer" .}}
+
 <div class="card decision" id="gatehouse-proof" data-redirect="{{if .BackURL}}{{.BackURL}}{{else}}/r/{{.Request.ID}}{{end}}">
   <h3>Approve this run</h3>
   <p class="lead">This approval executes the frozen runbook. No execution approval is click-only. It is bound to the exact request, verb, and frozen runbook below. Any one proof below approves it; the single-use token is consumed by whichever one completes first. Nothing runs until then.</p>
@@ -19,13 +21,13 @@
     <div class="kv"><dt>runbook sha256</dt><dd class="mono trunc">{{.RunbookSha}}</dd></div>
     <div class="kv"><dt>invocation sha256</dt><dd class="mono trunc">{{.InvocationSha}}</dd></div>
     {{if .Note}}<div class="kv"><dt>note</dt><dd>{{.Note}}</dd></div>{{end}}
-    <div class="kv"><dt>expires</dt><dd>five minutes · single use</dd></div>
+    <div class="kv"><dt>proof</dt><dd>single use</dd></div>
   </dl>
 
   {{if .HasPassphrase}}
   <h3>Passphrase in this page</h3>
   <p class="fine">Type the shared passphrase here. It is posted over loopback only, never put in a URL, and verified against the local record. One attempt per token: a rejected passphrase consumes it, so start again from the request page if it fails.</p>
-  <form method="post" action="/r/{{.Request.ID}}/passphrase">
+  <form method="post" action="/r/{{.Request.ID}}/passphrase" data-proof-form>
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <input type="hidden" name="token" value="{{.TouchToken}}">
     {{if .BackURL}}<input type="hidden" name="back" value="{{.BackURL}}">{{end}}
@@ -33,7 +35,7 @@
       <input type="password" name="passphrase" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
     </label>
     <div class="form-actions">
-      <button class="btn primary" type="submit">Approve with passphrase</button>
+      <button class="btn primary" type="submit" data-proof-approve>Approve with passphrase</button>
     </div>
   </form>
   {{end}}
@@ -41,13 +43,13 @@
   {{if .PasskeyRegistered}}
   <h3>Touch ID in this browser</h3>
   <p class="fine">Uses a WebAuthn passkey. On macOS that passkey may live in iCloud Keychain; it is not the local-only key the helpers use. If iCloud Keychain is unavailable, use the passphrase above or a Terminal helper below.</p>
-  <form method="post" action="/r/{{.Request.ID}}/confirm">
+  <form method="post" action="/r/{{.Request.ID}}/confirm" data-proof-form>
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <input type="hidden" name="verb" value="{{.Verb}}">
     <input type="hidden" name="note" value="{{.Note}}">
     <input type="hidden" name="method" value="webauthn">
     <div class="form-actions">
-      <button class="btn" type="submit">Use Touch ID in this browser</button>
+      <button class="btn" type="submit" data-proof-approve>Use Touch ID in this browser</button>
     </div>
   </form>
   {{end}}
@@ -73,5 +75,6 @@
 
   <p class="fine" id="gatehouse-poll">This page updates automatically once a proof is posted. It moves to <a href="{{if .BackURL}}{{.BackURL}}{{else}}/r/{{.Request.ID}}{{end}}">the request</a> then. Nothing runs until a proof lands.</p>
 </div>
+<script src="/countdown.js" defer></script>
 <script src="/touch.js" defer></script>
 {{template "foot" .}}{{end}}

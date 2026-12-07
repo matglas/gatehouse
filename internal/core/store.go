@@ -1103,6 +1103,12 @@ func (s *Store) viewLocked(record RequestRecord) Request {
 		// successful step is eligible only when the runbook asked for it.
 		retrieveEligible := !retrieveApproved && result != nil &&
 			(result.State == StepFailed || (result.State == StepOK && sp.RetrieveOutput))
+		// A running step has no result yet, but the executor keeps its rolling
+		// tail in the status record. Expose that tail only on the human view.
+		live := ""
+		if result != nil && result.State == StepRunning {
+			live = result.Tail
+		}
 		stepView := StepView{
 			Index:             sp.Index,
 			Title:             sp.Name,
@@ -1113,6 +1119,7 @@ func (s *Store) viewLocked(record RequestRecord) Request {
 			Checkpoint:        sp.Checkpoint,
 			Note:              note,
 			State:             state,
+			Live:              live,
 			Result:            resultView,
 			RetrieveRequested: sp.RetrieveOutput,
 			RetrieveApproved:  retrieveApproved,

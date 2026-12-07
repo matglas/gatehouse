@@ -101,9 +101,11 @@
     <b>Approval is stale.</b> {{.Summary}}
     <div class="mono">head {{.HeadWas}} → {{.HeadNow}}</div>
   </div>{{end}}
-  {{if eq .State "running"}}<div class="m-progress">
-    <div class="m-bar"><span style="width:{{mobileProgressPct .}}%"></span></div>
-    <div class="m-progress-meta"><span>step {{mobileProgressStep .}} of {{len .Steps}}</span><span class="mono">nono {{with .NonoSession}}{{.}}{{else}}—{{end}}</span></div>
+  {{if progressVisible .}}<div class="m-progress">
+    <div class="m-segbar" role="progressbar" aria-valuemin="0" aria-valuemax="{{len .Steps}}" aria-valuenow="{{mobileProgressStep .}}" aria-label="runbook progress">
+      {{range $i, $s := .Steps}}<span class="m-seg s-{{$s.State}}" title="step {{stepNum $i}} · {{$s.Title}} · {{mobileStepLabel $s}}" aria-label="step {{stepNum $i}} · {{$s.Title}} · {{mobileStepLabel $s}}"></span>{{end}}
+    </div>
+    <div class="m-progress-meta"><span>{{if gt (mobileProgressStep .) 0}}step {{mobileProgressStep .}} of {{len .Steps}}{{else}}no steps ran{{end}}</span><span class="mono">nono {{with .NonoSession}}{{.}}{{else}}—{{end}}</span></div>
   </div>{{end}}
 
   <div class="m-wall">
@@ -131,6 +133,7 @@
         </div>
         {{if $s.Note}}<div class="m-step-note">{{$s.Note}}</div>{{end}}
         {{if $s.RetrieveRequested}}<div class="m-step-note">requests agent retrieval</div>{{end}}
+        {{if eq $s.State "running"}}<pre class="m-out m-live">{{if $s.Live}}{{$s.Live}}{{else}}waiting for output…{{end}}</pre>{{end}}
         {{with $s.Result}}{{if .Tail}}<pre class="m-out">{{.Tail}}</pre>{{end}}{{end}}
         {{if $s.RetrieveEligible}}
         <form method="post" action="/r/{{$.Request.ID}}/retrieve" class="m-retrieve">

@@ -605,6 +605,8 @@ func (s *Server) renderTouchPage(w http.ResponseWriter, r *http.Request, req cor
 	data.TouchToken = cer.Token
 	data.HasTouch = hasTouch
 	data.HasPassphrase = hasPassphrase
+	data.ProofExpiresAt = cer.ExpiresAt.UnixMilli()
+	data.ProofTotalMs = ceremonyTTL.Milliseconds()
 	if hasTouch {
 		data.TouchCommand = s.touchCommand(cer.Token)
 	}

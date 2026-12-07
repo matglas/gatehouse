@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
-{{if .Watch}}{{else if .ConfigApplied}}<meta http-equiv="refresh" content="1;url={{.ConfigNewURL}}">{{else if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .Running}}<meta http-equiv="refresh" content="5">{{end}}
+{{if .Watch}}{{else if .ConfigApplied}}<meta http-equiv="refresh" content="1;url={{.ConfigNewURL}}">{{else if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{else if .RefreshNoJS}}<noscript><meta http-equiv="refresh" content="{{.RefreshNoJS}}"></noscript>{{else if .Running}}<meta http-equiv="refresh" content="5">{{end}}
 <title>{{.Title}} · gatehouse</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>{{.Style}}</style>
@@ -61,12 +61,25 @@
   <div class="mono drift-diff">head {{.HeadWas}} → {{.HeadNow}}</div>
 </div>{{end}}
 
+{{define "proof_timer"}}{{if .ProofExpiresAt}}<div class="proof-timer" id="gh-countdown" data-expires="{{.ProofExpiresAt}}" data-total="{{.ProofTotalMs}}" role="timer" aria-live="off" aria-label="proof expiry countdown">
+  <div class="pt-ring" id="gh-countdown-ring">
+    <div class="pt-inner"><b id="gh-countdown-digits">5:00</b><span>left</span></div>
+  </div>
+  <div class="pt-copy">
+    <span class="pt-title">proof expires</span>
+    <span class="pt-sub" id="gh-countdown-note">single use · this approval only</span>
+    <div class="pt-rail"><span id="gh-countdown-rail"></span></div>
+  </div>
+</div>{{end}}{{end}}
+
 {{define "progress"}}<div class="progress">
-  <div class="bar"><span style="width:{{desktopProgressPct .}}%"></span></div>
+  <div class="segbar" role="progressbar" aria-valuemin="0" aria-valuemax="{{len .Steps}}" aria-valuenow="{{progressStep .}}" aria-label="runbook progress">
+    {{range $i, $s := .Steps}}<span class="seg s-{{$s.State}}" title="step {{stepNum $i}} · {{$s.Title}} · {{stepLabel $s}}" aria-label="step {{stepNum $i}} · {{$s.Title}} · {{stepLabel $s}}"></span>{{end}}
+  </div>
   <div class="progress-meta">
-    <span>step {{progressStep .}} of {{len .Steps}}</span>
+    <span>{{if gt (progressStep .) 0}}step {{progressStep .}} of {{len .Steps}}{{else}}no steps ran{{end}}</span>
     <span>nono session <b class="mono">{{with .NonoSession}}{{.}}{{else}}—{{end}}</b></span>
-    <span>started {{ago .Updated}}</span>
+    {{if eq .State "running"}}<span>started {{ago .Updated}}</span>{{else if eq .State "approved"}}<span>queued for the executor</span>{{else}}<span>{{stateLabel .State}}</span>{{end}}
   </div>
 </div>{{end}}
 

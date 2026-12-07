@@ -36,6 +36,18 @@ All notable changes to gatehouse are documented here. The format follows
 - The host value accepts a comma- or space-separated list of listen addresses.
   Every address shares the port; a non-loopback-only list still gets a loopback
   companion so `/config` stays reachable.
+- Live detail pages: the executor persists a rolling stdout+stderr tail for the
+  running step, `/r/<id>/live` serves it to the authenticated page, and
+  `detail.js` follows it in place. The active step and the finished output
+  scroll into view automatically.
+- The desktop and mobile progress bars are split into one segment per step:
+  pending, blue and pulsing while running, green when finished, red on failure.
+  The desktop bar sticks under the top bar while the page scrolls.
+- `docs/mocks/` previews the five-minute proof countdown and the inbox-arrival
+  countdown animation.
+- The local proof pages show a live five-minute countdown with a ring, rail, and
+  digits. It turns amber and then red, and disables the approval controls when
+  the single-use token expires.
 
 ### Changed
 
@@ -51,6 +63,9 @@ All notable changes to gatehouse are documented here. The format follows
 
 ### Security
 
+- Live step output is exposed only to the human detail page and its
+  session-gated endpoint. The agent-facing status still withholds every tail
+  until the human approves retrieval for that step.
 - `/config` is loopback only even for an authenticated remote session, is CSRF
   protected, and requires the shared passphrase for any host or port change.
   Failed attempts are rate limited. If the saved address cannot bind, the

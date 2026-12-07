@@ -209,15 +209,19 @@ type Summary struct {
 
 // StepView is the UI-facing step.
 type StepView struct {
-	Index             int             `json:"index"`
-	Title             string          `json:"title"`
-	Argv              []string        `json:"argv"`
-	Cwd               string          `json:"cwd,omitempty"`
-	Timeout           int             `json:"timeout"`
-	Grant             Grant           `json:"grant"`
-	Checkpoint        bool            `json:"checkpoint"`
-	Note              string          `json:"note,omitempty"`
-	State             StepState       `json:"state"`
+	Index      int       `json:"index"`
+	Title      string    `json:"title"`
+	Argv       []string  `json:"argv"`
+	Cwd        string    `json:"cwd,omitempty"`
+	Timeout    int       `json:"timeout"`
+	Grant      Grant     `json:"grant"`
+	Checkpoint bool      `json:"checkpoint"`
+	Note       string    `json:"note,omitempty"`
+	State      StepState `json:"state"`
+	// Live is the human-only rolling output of a step that is still running.
+	// It is never part of PublicStatus; the agent sees output only after the
+	// human approves retrieval.
+	Live              string          `json:"live,omitempty"`
 	Result            *StepResultView `json:"result,omitempty"`
 	RetrieveRequested bool            `json:"retrieveRequested,omitempty"`
 	RetrieveApproved  bool            `json:"retrieveApproved,omitempty"`

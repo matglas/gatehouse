@@ -759,6 +759,14 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJS(w, watchJS)
 		return
 	}
+	if path == "/detail.js" {
+		writeJS(w, detailJS)
+		return
+	}
+	if path == "/countdown.js" {
+		writeJS(w, countdownJS)
+		return
+	}
 
 	if path == "/inbox/version" {
 		s.handleInboxVersion(w, r)
@@ -890,6 +898,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				redirect(w, "/r/"+id, "")
+				return
+			}
+			if id, ok := strings.CutSuffix(rest, "/live"); ok && id != "" && !strings.Contains(id, "/") {
+				s.handleRequestLive(w, r, id)
 				return
 			}
 			if req, found := s.findView(rest); found {
@@ -1069,6 +1081,8 @@ func (s *Server) renderWebAuthnConfirm(w http.ResponseWriter, r *http.Request, r
 	data.FromStep = cer.FromStep
 	data.BeginURL = "/r/" + req.ID + "/confirm/begin"
 	data.FinishURL = "/r/" + req.ID + "/confirm/finish"
+	data.ProofExpiresAt = cer.ExpiresAt.UnixMilli()
+	data.ProofTotalMs = ceremonyTTL.Milliseconds()
 	s.confirmPage(w, data)
 	return true
 }

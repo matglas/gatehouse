@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>gatehouse · inbox arrival mock</title>
+<style>
+  :root {
+    --bg: #0a0c0f;
+    --panel: #101318;
+    --panel-2: #141820;
+    --line: #1e242d;
+    --line-2: #2a323d;
+    --text: #d9dee5;
+    --muted: #8a93a0;
+    --dim: #5d6673;
+    --amber: #e8b04b;
+    --red: #ef5a63;
+    --green: #45c08a;
+    --blue: #5fa8ef;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", system-ui, "Segoe UI", sans-serif;
+    --r: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased; min-height: 100vh;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  .mono, code { font-family: var(--mono); }
+  .dim { color: var(--dim); }
+  .muted { color: var(--muted); }
+
+  .top {
+    display: flex; align-items: center; gap: 18px; padding: 12px 28px;
+    border-bottom: 1px solid var(--line); background: rgba(10,12,15,.9);
+    position: sticky; top: 0; z-index: 20; backdrop-filter: blur(12px);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; color: var(--text); font-weight: 600; }
+  .brand-mark { display: inline-flex; flex-direction: column; gap: 3px; width: 22px; }
+  .brand-mark span { display: block; height: 4px; border: 1px solid var(--muted); border-radius: 1px; }
+  .brand-mark span:nth-child(1) { width: 100%; }
+  .brand-mark span:nth-child(2) { width: 68%; }
+  .brand-mark span:nth-child(3) { width: 36%; background: var(--amber); border-color: var(--amber); }
+  .brand small { display: block; font-size: 10px; font-weight: 400; color: var(--dim); letter-spacing: .14em; text-transform: uppercase; }
+  .mock-tag { margin-left: auto; font: 10.5px var(--mono); color: var(--dim); border: 1px solid var(--line); border-radius: 20px; padding: 4px 10px; }
+
+  main { width: 100%; max-width: 1100px; margin: 0 auto; padding: 26px 28px 80px; }
+  .crumbs { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); margin-bottom: 14px; }
+  .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 18px; }
+  h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; letter-spacing: -.015em; line-height: 1.3; }
+  .sub { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .head-badges { display: flex; gap: 6px; align-items: center; }
+
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 20px; border: 1px solid var(--line-2); font: 10.5px var(--mono); }
+  .badge i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .b-succeeded { color: var(--green); border-color: #23463a; background: #101c17; }
+  .b-needs_you { color: var(--amber); border-color: #4a3c1e; background: #1d1811; }
+  .b-running { color: var(--green); border-color: #23463a; background: #101c17; }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; }
+  .card + .card { margin-top: 14px; }
+  .card h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+  .card h3 { margin: 0 0 10px; font: 600 10.5px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+  .kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; font-size: 11.5px; }
+  .kv dt { color: var(--dim); }
+  .kv dd { margin: 0; font: 11.5px var(--mono); color: var(--muted); }
+  .fine { margin: 8px 0 0; font-size: 10.5px; line-height: 1.5; color: var(--dim); }
+
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .step { padding: 12px 0; border-top: 1px solid var(--line); }
+  .step:first-child { border-top: 0; padding-top: 0; }
+  .step-head { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
+  .step-title { font-size: 13px; font-weight: 500; }
+  .step-state { font: 10.5px var(--mono); color: var(--green); }
+  .argv { display: flex; flex-wrap: wrap; gap: 4px; }
+  .argv span { font: 11px var(--mono); background: #0b0e13; border: 1px solid #1b212a; border-radius: 4px; padding: 3px 7px; color: #c7d0da; }
+  .out-head { margin-top: 9px; font: 10.5px var(--mono); color: var(--dim); }
+  pre { margin: 7px 0 0; padding: 8px 10px; border-radius: 6px; background: #0b0e13; border: 1px solid var(--line); font: 11.5px var(--mono); color: #9fb0a7; white-space: pre-wrap; }
+
+  .mock-controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px;
+    padding: 10px; border: 1px dashed var(--line-2); border-radius: 8px;
+  }
+  .mock-controls span { font: 10px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .12em; }
+  .ctl {
+    font: 11.5px var(--sans); padding: 6px 10px; border-radius: 6px; cursor: pointer;
+    background: transparent; color: var(--muted); border: 1px solid var(--line-2);
+  }
+  .ctl:hover { color: var(--text); border-color: #384250; }
+  .caption { margin-top: 16px; font: 10.5px var(--mono); color: var(--dim); text-align: center; }
+
+  /* inbox */
+  .filters { display: flex; gap: 4px; margin: 16px 0; }
+  .filter { padding: 5px 10px; border-radius: 20px; border: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+  .filter.on { background: var(--panel-2); border-color: var(--line-2); color: var(--text); }
+  .filter b { margin-left: 6px; font: 10px var(--mono); color: var(--dim); }
+  .requests { display: flex; flex-direction: column; gap: 8px; }
+  .row {
+    display: flex; gap: 14px; align-items: center;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
+    padding: 13px 16px;
+  }
+  .row.new { border-color: #4a3c1e; background: linear-gradient(90deg, rgba(232,176,75,.07), var(--panel) 55%); }
+  .row-main { min-width: 0; flex: 1; }
+  .row-title { font-size: 13.5px; font-weight: 500; margin: 5px 0 3px; }
+  .row-meta { font-size: 11px; color: var(--dim); }
+  .row-side { text-align: right; flex: none; }
+  .age { font: 10.5px var(--mono); color: var(--dim); }
+  .new-tag { margin-top: 6px; font: 10px var(--mono); color: var(--amber); }
+  .row.new .new-tag::before { content: "● "; }
+  .empty-hint { margin-top: 22px; font: 10.5px var(--mono); color: var(--dim); text-align: center; }
+
+  /* arrival bar + pill, mirrors watch.js */
+  .arrival { position: fixed; inset: 0 0 auto 0; z-index: 60; pointer-events: none; }
+  .arrival-bar { height: 3px; background: rgba(232,176,75,.16); overflow: hidden; }
+  .arrival-bar span { display: block; width: 100%; height: 100%; background: var(--amber); transform: scaleX(0); transform-origin: left center; }
+  .arrival-note {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+    z-index: 60; padding: 7px 12px; border-radius: 20px;
+    background: #1d1811; border: 1px solid #4a3c1e; color: #e6bd7f;
+    font: 11.5px var(--mono); white-space: nowrap;
+  }
+  .arrival-note b { color: #f5d79a; font-weight: 500; }
+  [hidden] { display: none !important; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .arrival-bar span { transform: scaleX(1); }
+  }
+  @media (max-width: 820px) {
+    main { padding: 18px 16px 80px; }
+    .cols { grid-template-columns: 1fr; }
+    .arrival-note { bottom: 18px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./index.html">
+    <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+    <span>gatehouse<small>human gate</small></span>
+  </a>
+  <span class="mock-tag">mock · inbox arrival</span>
+</header>
+
+<main>
+  <section id="result">
+    <div class="crumbs"><a href="./index.html">Mocks</a><span>/</span><span class="mono">gh-7f3a2c</span></div>
+    <div class="page-head">
+      <div>
+        <h1>Run the test suite and write the report</h1>
+        <p class="sub"><span class="mono">gh-7f3a2c</span> · opencode <span class="dim">@</span> w1:p3 · created 2m ago</p>
+      </div>
+      <div class="head-badges"><span class="badge b-succeeded"><i></i>succeeded</span></div>
+    </div>
+
+    <div class="cols">
+      <div>
+        <div class="card">
+          <h2>Decision</h2>
+          <div class="kv">
+            <dt>verb</dt><dd>approve-scoped</dd>
+            <dt>by</dt><dd>matthias</dd>
+            <dt>ceremony</dt><dd>Touch ID · verified</dd>
+          </div>
+          <p class="fine">ran · 2 steps ok</p>
+        </div>
+        <div class="card">
+          <h2>Runbook</h2>
+          <ol class="steps">
+            <li class="step">
+              <div class="step-head"><span class="step-title">go test</span><span class="step-state">ok · 842ms</span></div>
+              <code class="argv"><span>go</span><span>test</span><span>./...</span></code>
+              <div class="out-head">output · step 01 · exit 0 · 842ms</div>
+              <pre>ok  github.com/matglas/gatehouse/internal/core
+ok  github.com/matglas/gatehouse/internal/ui</pre>
+            </li>
+            <li class="step">
+              <div class="step-head"><span class="step-title">write report</span><span class="step-state">ok · 31ms</span></div>
+              <code class="argv"><span>python3</span><span>scripts/report.py</span></code>
+              <div class="out-head">output · step 02 · exit 0 · 31ms</div>
+              <pre>wrote reports/test-summary.txt</pre>
+            </li>
+          </ol>
+        </div>
+        <div class="mock-controls">
+          <span>Mock controls</span>
+          <button class="ctl" id="simulate1" type="button">Simulate 1 new request</button>
+          <button class="ctl" id="simulate2" type="button">Simulate 2 new requests</button>
+        </div>
+        <p class="caption">On a terminal result page, the inbox watcher polls every 2s. When new work appears, the bar sweeps and the page returns to the inbox after six seconds.</p>
+      </div>
+      <aside>
+        <div class="card">
+          <h3>Next</h3>
+          <p class="fine">The result is final, so the page is free to take you back to new work. A pending decision never navigates away.</p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <section id="inbox" hidden>
+    <div class="crumbs"><a href="./index.html">Mocks</a><span>/</span><span>Inbox</span></div>
+    <div class="page-head">
+      <div>
+        <h1>Inbox</h1>
+        <p class="sub"><b class="mono" id="inboxCount">2</b> need you · 0 executing</p>
+      </div>
+    </div>
+
+    <div class="filters">
+      <span class="filter on">Needs you<b id="filterCount">2</b></span>
+      <span class="filter">Running<b>0</b></span>
+      <span class="filter">All<b id="allCount">4</b></span>
+    </div>
+
+    <div class="requests">
+      <div class="row new" data-new="1">
+        <div class="row-main">
+          <span class="badge b-needs_you"><i></i>needs you</span>
+          <div class="row-title">Write the release notes</div>
+          <div class="row-meta">opencode <span class="dim">@</span> w1:p4 · ~/Projects/demo</div>
+        </div>
+        <div class="row-side"><div class="age">just now</div><div class="new-tag">new</div></div>
+      </div>
+      <div class="row new" data-new="2">
+        <div class="row-main">
+          <span class="badge b-needs_you"><i></i>needs you</span>
+          <div class="row-title">Publish the package to the staging registry</div>
+          <div class="row-meta">opencode <span class="dim">@</span> w2:p1 · ~/Projects/demo</div>
+        </div>
+        <div class="row-side"><div class="age">just now</div><div class="new-tag">new</div></div>
+      </div>
+      <div class="row">
+        <div class="row-main">
+          <span class="badge b-running"><i></i>running</span>
+          <div class="row-title">Refresh the dependency lockfile</div>
+          <div class="row-meta">opencode <span class="dim">@</span> w1:p2 · ~/Projects/demo</div>
+        </div>
+        <div class="row-side"><div class="age">3m ago</div></div>
+      </div>
+      <div class="row">
+        <div class="row-main">
+          <span class="badge b-succeeded"><i></i>succeeded</span>
+          <div class="row-title">Run the test suite and write the report</div>
+          <div class="row-meta">opencode <span class="dim">@</span> w1:p3 · ~/Projects/demo</div>
+        </div>
+        <div class="row-side"><div class="age">2m ago</div></div>
+      </div>
+    </div>
+
+    <div class="mock-controls">
+      <span>Mock controls</span>
+      <button class="ctl" id="back" type="button">Back to the result page</button>
+      <button class="ctl" id="again" type="button">Replay the arrival</button>
+    </div>
+    <p class="caption">The two new rows are what the human sees when the countdown ends.</p>
+  </section>
+</main>
+
+<div class="arrival" id="arrival" hidden>
+  <div class="arrival-bar"><span id="fill"></span></div>
+</div>
+<div class="arrival-note" id="pill" hidden>
+  <span id="pillText">1 new request in the inbox · returning in </span><b id="clock">6</b><span>s</span>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var seconds = 6;
+  var result = document.getElementById("result");
+  var inbox = document.getElementById("inbox");
+  var arrival = document.getElementById("arrival");
+  var pill = document.getElementById("pill");
+  var fill = document.getElementById("fill");
+  var clock = document.getElementById("clock");
+  var pillText = document.getElementById("pillText");
+  var filterCount = document.getElementById("filterCount");
+  var inboxCount = document.getElementById("inboxCount");
+  var allCount = document.getElementById("allCount");
+  var timer = null;
+  var deadline = 0;
+  var arrived = 2;
+
+  function showResult() {
+    result.hidden = false;
+    inbox.hidden = true;
+    arrival.hidden = true;
+    pill.hidden = true;
+  }
+
+  function simulate(count) {
+    arrived = count;
+    if (timer) window.clearTimeout(timer);
+    result.hidden = false;
+    inbox.hidden = true;
+    arrival.hidden = false;
+    pill.hidden = false;
+
+    if (fill.getAnimations) {
+      fill.getAnimations().forEach(function (a) { a.cancel(); });
+    }
+
+    var reduced = window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced && fill.animate) {
+      fill.style.transform = "scaleX(0)";
+      fill.animate(
+        [
+          { transform: "scaleX(0)" },
+          { transform: "scaleX(1)", offset: 0.5 },
+          { transform: "scaleX(0)" }
+        ],
+        { duration: seconds * 1000, easing: "ease-in-out", fill: "forwards" }
+      );
+    }
+
+    pillText.textContent = count + (count === 1 ? " new request" : " new requests") +
+      " in the inbox · returning in ";
+    deadline = Date.now() + seconds * 1000;
+    tick();
+  }
+
+  function tick() {
+    var left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    clock.textContent = String(left);
+    if (left <= 0) {
+      finish();
+      return;
+    }
+    timer = window.setTimeout(tick, 200);
+  }
+
+  function finish() {
+    arrival.hidden = true;
+    pill.hidden = true;
+    result.hidden = true;
+    inbox.hidden = false;
+    filterCount.textContent = String(arrived);
+    inboxCount.textContent = String(arrived);
+    allCount.textContent = String(arrived + 2);
+
+    var rows = document.querySelectorAll(".row.new");
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].hidden = i >= arrived;
+      rows[i].classList.remove("new");
+      void rows[i].offsetWidth;
+      rows[i].classList.add("new");
+    }
+  }
+
+  document.getElementById("simulate1").addEventListener("click", function () { simulate(1); });
+  document.getElementById("simulate2").addEventListener("click", function () { simulate(2); });
+  document.getElementById("back").addEventListener("click", showResult);
+  document.getElementById("again").addEventListener("click", function () { simulate(2); });
+
+  showResult();
+})();
+</script>
+</body>
+</html>

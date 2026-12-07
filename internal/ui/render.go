@@ -38,6 +38,12 @@ var setupJS []byte
 //go:embed assets/watch.js
 var watchJS []byte
 
+//go:embed assets/detail.js
+var detailJS []byte
+
+//go:embed assets/countdown.js
+var countdownJS []byte
+
 //go:embed templates/*.html
 var templateFiles embed.FS
 
@@ -145,6 +151,23 @@ type pageData struct {
 	HasTouch          bool
 	HasPassphrase     bool
 	Refresh           int
+	// ProofExpiresAt is the single-use proof deadline in Unix milliseconds,
+	// rendered as a live countdown on the confirmation pages.
+	ProofExpiresAt int64
+	// ProofTotalMs is the full proof window, so a reloaded page still shows
+	// the correct fraction of the ring rather than restarting it full.
+	ProofTotalMs int64
+	// RefreshNoJS is a meta refresh rendered inside <noscript> for pages that
+	// use JavaScript polling when scripting is available.
+	RefreshNoJS int
+
+	// Live detail page. While a request is approved or running, detail.js
+	// polls a small endpoint and patches the rolling terminal tail in place.
+	Live    bool
+	LiveURL string
+	// Focus is the element id to bring into view after load: the active step,
+	// the finished step with output, or the end-state card.
+	Focus string
 
 	// Result-page inbox watcher. A terminal detail page polls a cheap version
 	// endpoint and returns to the inbox after a short countdown when a new
@@ -210,9 +233,8 @@ func templateFuncs() template.FuncMap {
 		"primaryVerb":         primaryVerb,
 		"desktopPrimaryLabel": desktopPrimaryLabel,
 		"mobilePrimaryLabel":  mobilePrimaryLabel,
-		"desktopProgressPct":  desktopProgressPct,
+		"progressVisible":     progressVisible,
 		"progressStep":        progressStep,
-		"mobileProgressPct":   mobileProgressPct,
 		"mobileProgressStep":  mobileProgressStep,
 		"headText":            headText,
 		"dirtyText":           dirtyText,
@@ -366,77 +388,54 @@ func mobilePrimaryLabel(r core.Request) string {
 	}
 }
 
-func desktopProgressPct(r core.Request) int {
+// progressVisible reports whether the segmented runbook bar belongs on this
+// page. Before a decision the numbered runbook already carries the steps; once
+// a decision exists the bar is the persistent summary, including terminal runs.
+func progressVisible(r core.Request) bool {
 	if len(r.Steps) == 0 {
-		return 0
+		return false
 	}
-	done := 0
-	cur := -1
-	for i, s := range r.Steps {
-		if s.State == core.StepOK {
-			done++
-		}
-		if s.State == core.StepRunning {
-			cur = i
-		}
+	switch r.State {
+	case core.StateNeedsYou, core.StateNeedsInfo:
+		return false
 	}
-	v := float64(done)
-	if cur >= 0 {
-		v += 0.5
-	}
-	return int(math.Round(v / float64(len(r.Steps)) * 100))
+	return true
 }
 
+// progressStep names the step the human should look at: the running step, the
+// failed step, the next pending step, or the last step of a finished run. It is
+// 1-based for display; 0 means no step ran.
 func progressStep(r core.Request) int {
-	done := 0
-	cur := -1
-	for i, s := range r.Steps {
-		if s.State == core.StepOK {
-			done++
-		}
-		if s.State == core.StepRunning {
-			cur = i
-		}
-	}
-	n := done
-	if cur >= 0 {
-		n++
-	}
-	if n < 1 {
-		n = 1
-	}
-	if n > len(r.Steps) {
-		n = len(r.Steps)
-	}
-	return n
-}
-
-func mobileProgressPct(r core.Request) int {
 	if len(r.Steps) == 0 {
 		return 0
 	}
-	done := 0
-	for _, s := range r.Steps {
-		if s.State == core.StepOK {
-			done++
+	for i, s := range r.Steps {
+		if s.State == core.StepRunning {
+			return i + 1
 		}
 	}
-	return int(math.Round(float64(done) / float64(len(r.Steps)) * 100))
+	switch r.State {
+	case core.StateSucceeded:
+		return len(r.Steps)
+	case core.StateFailed:
+		for i, s := range r.Steps {
+			if s.State == core.StepFailed {
+				return i + 1
+			}
+		}
+		return len(r.Steps)
+	case core.StateDenied, core.StateExpired, core.StateCancelled:
+		return 0
+	}
+	for i, s := range r.Steps {
+		if s.State == core.StepPending {
+			return i + 1
+		}
+	}
+	return len(r.Steps)
 }
 
-func mobileProgressStep(r core.Request) int {
-	done := 0
-	for _, s := range r.Steps {
-		if s.State == core.StepOK {
-			done++
-		}
-	}
-	n := done + 1
-	if n > len(r.Steps) {
-		n = len(r.Steps)
-	}
-	return n
-}
+func mobileProgressStep(r core.Request) int { return progressStep(r) }
 
 func headText(p *string) string {
 	if p == nil || *p == "" {
@@ -663,17 +662,28 @@ func (s *Server) renderInbox(w http.ResponseWriter, r *http.Request, filter, fla
 
 func (s *Server) renderDetail(w http.ResponseWriter, req *http.Request, view core.Request, flash string) {
 	watch := terminalState(view.State)
+	live := view.State == core.StateRunning || view.State == core.StateApproved
+	focus := focusTarget(view)
 	csp := cspHTML
-	if watch {
+	if watch || live || focus != "" {
 		csp = cspJS
 	}
 	data := s.basePage(req, view.ID, "inbox", csp)
 	data.Flash = flash
 	data.Request = view
-	// An approval is queued until the executor claims it. Refresh briefly so
-	// the page moves to running/succeeded without a manual reload.
-	if view.State == core.StateApproved {
-		data.Refresh = 2
+	if live {
+		data.Live = true
+		data.LiveURL = "/r/" + view.ID + "/live"
+		data.Focus = focus
+		// A queued approval moves to running quickly; a running step gets a
+		// slower no-JS fallback because detail.js is doing the live updates.
+		data.RefreshNoJS = 2
+		if view.State == core.StateRunning {
+			data.RefreshNoJS = 4
+		}
+	}
+	if focus != "" {
+		data.Focus = focus
 	}
 	if watch {
 		// The result is final. Watch the inbox so new work pulls the human

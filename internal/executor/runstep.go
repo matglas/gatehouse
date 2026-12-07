@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/matglas/gatehouse/internal/core"
@@ -21,6 +22,10 @@ const (
 	outputCap = 256 * 1024
 	// tailCap is the rolling window kept for status.
 	tailCap = 4096
+	// liveEvery is how often the running step's rolling tail is handed to the
+	// executor so the human page can follow it. The agent still sees nothing
+	// until retrieval is approved.
+	liveEvery = 750 * time.Millisecond
 )
 
 // stepOutcome is the captured result of one process.
@@ -44,14 +49,19 @@ type stepOutcome struct {
 }
 
 // capture keeps the first outputCap bytes plus a rolling tailCap window while
-// draining the rest. It is written by exactly one copy goroutine per stream.
+// draining the rest. It is written by one copy goroutine per stream and read by
+// the live-output ticker while the process is still running, so every access to
+// the mutable fields is behind mu.
 type capture struct {
+	mu    sync.Mutex
 	head  bytes.Buffer
 	tail  []byte
 	bytes int64
 }
 
 func (c *capture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.bytes += int64(len(p))
 	if c.head.Len() < outputCap {
 		room := outputCap - c.head.Len()
@@ -68,13 +78,51 @@ func (c *capture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (c *capture) text() string     { return c.head.String() }
-func (c *capture) tailText() string { return string(c.tail) }
-func (c *capture) truncated() bool  { return c.bytes > outputCap }
+type streamSnap struct {
+	tail      string
+	bytes     int64
+	truncated bool
+}
+
+func (c *capture) snapshot() streamSnap {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return streamSnap{
+		tail:      string(c.tail),
+		bytes:     c.bytes,
+		truncated: c.bytes > outputCap,
+	}
+}
+
+func (c *capture) text() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.head.String()
+}
+
+func (c *capture) tailText() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return string(c.tail)
+}
+
+func (c *capture) truncated() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bytes > outputCap
+}
+
+func (c *capture) count() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bytes
+}
 
 // runStep spawns argv as a separate process group, captures capped output, and
-// kills the whole group on timeout or context cancellation.
-func runStep(ctx context.Context, argv []string, cwd string, env map[string]string, timeoutS int) stepOutcome {
+// kills the whole group on timeout or context cancellation. When live is not
+// nil it receives the combined rolling tail roughly every liveEvery while the
+// process runs.
+func runStep(ctx context.Context, argv []string, cwd string, env map[string]string, timeoutS int, live func(string)) stepOutcome {
 	started := time.Now()
 	if len(argv) == 0 {
 		return stepOutcome{exit: 127, stderr: "could not launch: empty command"}
@@ -109,28 +157,43 @@ func runStep(ctx context.Context, argv []string, cwd string, env map[string]stri
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
 
+	var liveCh <-chan time.Time
+	if live != nil {
+		ticker := time.NewTicker(liveEvery)
+		defer ticker.Stop()
+		liveCh = ticker.C
+	}
+
 	timedOut := false
 	canceled := false
 	var waitErr error
 
-	select {
-	case waitErr = <-waitCh:
-	case <-timer.C:
-		// If the process finished at the same instant, prefer its real result.
+waitLoop:
+	for {
 		select {
 		case waitErr = <-waitCh:
-		default:
-			timedOut = true
-			killTree(cmd)
-			waitErr = <-waitCh
-		}
-	case <-ctx.Done():
-		select {
-		case waitErr = <-waitCh:
-		default:
-			canceled = true
-			killTree(cmd)
-			waitErr = <-waitCh
+			break waitLoop
+		case <-liveCh:
+			live(liveTail(out, errOut))
+		case <-timer.C:
+			// If the process finished at the same instant, prefer its real result.
+			select {
+			case waitErr = <-waitCh:
+			default:
+				timedOut = true
+				killTree(cmd)
+				waitErr = <-waitCh
+			}
+			break waitLoop
+		case <-ctx.Done():
+			select {
+			case waitErr = <-waitCh:
+			default:
+				canceled = true
+				killTree(cmd)
+				waitErr = <-waitCh
+			}
+			break waitLoop
 		}
 	}
 
@@ -154,8 +217,8 @@ func runStep(ctx context.Context, argv []string, cwd string, env map[string]stri
 		stderr:          errOut.text(),
 		stdoutTail:      out.tailText(),
 		stderrTail:      errOut.tailText(),
-		stdoutBytes:     out.bytes,
-		stderrBytes:     errOut.bytes,
+		stdoutBytes:     out.count(),
+		stderrBytes:     errOut.count(),
 		stdoutTruncated: out.truncated(),
 		stderrTruncated: errOut.truncated(),
 		timedOut:        timedOut,
@@ -226,22 +289,35 @@ func writeOutput(store *core.Store, id string, index int, o stepOutcome) string 
 // outcomeTail returns the last tailCap bytes of the combined output, using the
 // true tails when either stream was truncated.
 func outcomeTail(o stepOutcome) string {
-	if !o.stdoutTruncated && !o.stderrTruncated {
-		combined := o.stdout
-		if o.stderr != "" {
-			combined += "\n" + o.stderr
+	return combineTail(
+		streamSnap{tail: o.stdoutTail, bytes: o.stdoutBytes, truncated: o.stdoutTruncated},
+		streamSnap{tail: o.stderrTail, bytes: o.stderrBytes, truncated: o.stderrTruncated},
+	)
+}
+
+// liveTail is the current combined rolling tail while a process is still
+// running. It is deliberately the same shape as the final tail.
+func liveTail(stdout, stderr *capture) string {
+	return combineTail(stdout.snapshot(), stderr.snapshot())
+}
+
+func combineTail(stdout, stderr streamSnap) string {
+	if !stdout.truncated && !stderr.truncated {
+		combined := stdout.tail
+		if stderr.tail != "" {
+			combined += "\n" + stderr.tail
 		}
 		return tailText(combined)
 	}
 	var combined string
-	if len(o.stderrTail) >= tailCap {
-		combined = o.stderrTail
+	if len(stderr.tail) >= tailCap {
+		combined = stderr.tail
 	} else {
-		combined = o.stdoutTail
-		if o.stderrBytes > 0 {
+		combined = stdout.tail
+		if stderr.bytes > 0 {
 			combined += "\n"
 		}
-		combined += o.stderrTail
+		combined += stderr.tail
 	}
 	return tailText(combined)
 }

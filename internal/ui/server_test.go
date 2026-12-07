@@ -968,7 +968,26 @@ func TestOpenDetailDoesNotWatchInbox(t *testing.T) {
 	ts := newTestServer(t)
 	created := ts.create(t, "ses-no-watch", nil)
 
-	for _, state := range []core.State{core.StateNeedsYou, core.StateApproved, core.StateRunning} {
+	// An undecided request has no live output and must stay script-free.
+	st := *ts.store.Status(created.ID)
+	st.State = core.StateNeedsYou
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	status, html, header := ts.get(t, "/r/"+created.ID)
+	if status != http.StatusOK {
+		t.Fatalf("GET needs_you detail = %d", status)
+	}
+	if strings.Contains(html, `id="gh-watch"`) || strings.Contains(html, `src="/watch.js"`) {
+		t.Fatal("needs_you detail armed the inbox watcher")
+	}
+	if csp := header.Get("Content-Security-Policy"); strings.Contains(csp, "script-src") {
+		t.Fatalf("needs_you detail opted into scripts: %q", csp)
+	}
+
+	// Approved and running pages use detail.js for live status but must not
+	// arm the result-page inbox watcher.
+	for _, state := range []core.State{core.StateApproved, core.StateRunning} {
 		st := *ts.store.Status(created.ID)
 		st.State = state
 		if err := ts.store.SaveStatus(st); err != nil {
@@ -981,8 +1000,11 @@ func TestOpenDetailDoesNotWatchInbox(t *testing.T) {
 		if strings.Contains(html, `id="gh-watch"`) || strings.Contains(html, `src="/watch.js"`) {
 			t.Fatalf("%s detail armed the inbox watcher", state)
 		}
-		if csp := header.Get("Content-Security-Policy"); strings.Contains(csp, "script-src") {
-			t.Fatalf("%s detail opted into scripts: %q", state, csp)
+		if !strings.Contains(html, `id="gh-detail"`) || !strings.Contains(html, `src="/detail.js"`) {
+			t.Fatalf("%s detail did not arm the live detail script", state)
+		}
+		if csp := header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+			t.Fatalf("%s detail CSP does not allow the live script: %q", state, csp)
 		}
 	}
 }

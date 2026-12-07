@@ -362,7 +362,16 @@ func (e *Executor) RunDecision(ctx context.Context, decision core.DecisionRecord
 		if cwd == "" {
 			cwd = record.Requester.Cwd
 		}
-		outcome := runStep(ctx, argv, cwd, step.Env, step.TimeoutS)
+		lastLive := ""
+		outcome := runStep(ctx, argv, cwd, step.Env, step.TimeoutS, func(live string) {
+			if live == "" || live == lastLive {
+				return
+			}
+			lastLive = live
+			setStep(status, core.StepResult{Index: index, State: core.StepRunning, Tail: live})
+			// Keep the step-start Updated: the page renders it as "started".
+			_ = e.store.SaveStatus(*status)
+		})
 		output := writeOutput(e.store, record.ID, index, outcome)
 
 		expectedExit := 0

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>gatehouse · UI mocks</title>
+<style>
+  :root {
+    --bg: #0a0c0f; --panel: #101318; --line: #1e242d; --line-2: #2a323d;
+    --text: #d9dee5; --muted: #8a93a0; --dim: #5d6673;
+    --amber: #e8b04b; --green: #45c08a; --blue: #5fa8ef;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", system-ui, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); min-height: 100vh; }
+  a { color: inherit; text-decoration: none; }
+  .top {
+    display: flex; align-items: center; padding: 12px 28px;
+    border-bottom: 1px solid var(--line); background: rgba(10,12,15,.9);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; font-weight: 600; }
+  .brand-mark { display: inline-flex; flex-direction: column; gap: 3px; width: 22px; }
+  .brand-mark span { display: block; height: 4px; border: 1px solid var(--muted); border-radius: 1px; }
+  .brand-mark span:nth-child(1) { width: 100%; }
+  .brand-mark span:nth-child(2) { width: 68%; }
+  .brand-mark span:nth-child(3) { width: 36%; background: var(--amber); border-color: var(--amber); }
+  .brand small { display: block; font-size: 10px; font-weight: 400; color: var(--dim); letter-spacing: .14em; text-transform: uppercase; }
+  .tag { margin-left: auto; font: 10.5px var(--mono); color: var(--dim); border: 1px solid var(--line); border-radius: 20px; padding: 4px 10px; }
+  main { width: 100%; max-width: 900px; margin: 0 auto; padding: 40px 28px 80px; }
+  h1 { margin: 0 0 6px; font-size: 24px; font-weight: 600; letter-spacing: -.02em; }
+  .sub { margin: 0 0 26px; color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .card {
+    display: block; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 18px; transition: border-color .2s, transform .2s;
+  }
+  .card:hover { border-color: var(--line-2); transform: translateY(-1px); }
+  .card h2 { margin: 10px 0 6px; font-size: 16px; font-weight: 600; }
+  .card p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+  .kicker { font: 10px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .12em; }
+  .pill { display: inline-flex; gap: 6px; align-items: center; padding: 3px 9px; border-radius: 20px; border: 1px solid var(--line-2); font: 10.5px var(--mono); color: var(--muted); }
+  .pill i { width: 5px; height: 5px; border-radius: 50%; background: var(--amber); }
+  .pill.green i { background: var(--green); }
+  .arrow { margin-top: 14px; font: 11px var(--mono); color: var(--blue); }
+  .note { margin-top: 26px; font: 10.5px var(--mono); color: var(--dim); }
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="brand">
+    <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+    <span>gatehouse<small>human gate</small></span>
+  </span>
+  <span class="tag">UI mocks</span>
+</header>
+<main>
+  <h1>Two animations to review</h1>
+  <p class="sub">Self-contained mocks using the real gatehouse palette and timings. No app state, no real requests.</p>
+
+  <div class="grid">
+    <a class="card" href="./proof-countdown.html">
+      <span class="pill"><i></i>5:00 · single use</span>
+      <h2>Proof expiry countdown</h2>
+      <p>The approval ceremony window: ring and rail drain together, turn amber at 1:00, red and pulsing under 0:10, then disable approval at 0:00.</p>
+      <div class="arrow">Open the countdown →</div>
+    </a>
+    <a class="card" href="./inbox-arrival.html">
+      <span class="pill green"><i></i>6s · watcher</span>
+      <h2>Inbox arrival</h2>
+      <p>A terminal result page notices new work: amber bar sweeps, the pill counts down, then the page returns to an inbox with the new requests highlighted.</p>
+      <div class="arrow">Open the arrival →</div>
+    </a>
+  </div>
+
+  <p class="note">These mocks are design previews. The proof countdown defaults to a 20× preview so you do not wait five minutes; the “Real time” button switches to the true duration.</p>
+</main>
+</body>
+</html>
