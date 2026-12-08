@@ -38,17 +38,26 @@ bytes. You may file and read requests; you never decide.
 1. **Detect the need.** You hit a nono denial, or need something the current
    profile cannot express (path, domain, socket, host-only operation). Capture
    the denial text; do not silently work around it.
-2. **Choose the smallest fix.** Prefer a specific path/domain/socket over broad
+2. **Reuse a `.gatehouse` runbook first.** Before writing one from scratch, look
+   in the project's `.gatehouse/` directory for a checked-in runbook that
+   already covers the action (`ls .gatehouse/*.yml .gatehouse/*.yaml
+   .gatehouse/*.json`). Prefer filing that file, or a copy you adapt, over
+   inventing a new one. For example, a checkout may keep
+   `.gatehouse/self-install-restart.yml` for its build-and-deploy flow. A
+   checked-in runbook is a head start, not standing approval: re-read its mode,
+   cwd, steps, grants, and preconditions against this request and change
+   anything that does not fit.
+3. **Choose the smallest fix.** Prefer a specific path/domain/socket over broad
    `~` or `/`, and sandboxed over host. Prefer argv over a shell (`run` is argv;
    a string `run` needs `shell: true`, which raises risk). Drop unused grants;
    the UI shows the union.
-3. **Pick the mode.** `mode: sandboxed` is normal; steps run under
+4. **Pick the mode.** `mode: sandboxed` is normal; steps run under
    `nono run --profile "$GATEHOUSE_PROFILE"` with your grants. `mode: host` runs
    as the Unix user with no sandbox and is dangerous: use it only when the
    operation cannot be expressed as nono grants (host service manager, device,
    session bus). Explain that risk in `rationale`.
 
-**4. Write a `gatehouse: 1` runbook.** JSON or YAML. Required: `summary`,
+**5. Write a `gatehouse: 1` runbook.** JSON or YAML. Required: `summary`,
 `mode`, `steps`. Optional: `rationale`, `cwd`, `ttl`, `profile`,
 `preconditions`; per step: `cwd`, `timeout`, `env`, `grant`, `checkpoint`,
 `retrieve_output`, `inputs`, `expect`. In `grant`, `read`/`write` take
@@ -115,7 +124,7 @@ Thresholds to design around:
   cwd. Every execution response needs a human proof, so these raise friction and
   risk rather than changing the proof requirement. Stay below these when you can.
 
-**5. File it — only after the human says go.**
+**6. File it — only after the human says go.**
 
 Before filing, always ask the human for an explicit go-ahead and spell out what
 the runbook will do, e.g. **"Tell me 'go' to submit the gatehouse request to
@@ -126,6 +135,7 @@ instruction ("fix it", "deploy", "go ahead with the task") as that go-ahead: the
 changes first, revise the runbook and ask again.
 
 ```sh
+gatehouse request .gatehouse/runbook.yml --wait  # reusable project runbook
 gatehouse request runbook.yaml --wait   # prints GH-####, blocks up to 900s
 gatehouse request runbook.yaml          # returns immediately
 gatehouse status GH-####                # or: status GH-#### --json
@@ -146,7 +156,7 @@ draft. Only the three run responses execute, and every one needs proof.
 - **denied/expired**: stop; do not widen the request without new instructions.
 - **cancel** only your own request: `gatehouse cancel GH-####`.
 
-**6. Read the result.** `gatehouse status GH-#### --json` has the state,
+**7. Read the result.** `gatehouse status GH-#### --json` has the state,
 per-step results (`state`, `exit`, and — only once approved — the bounded `tail`
 of what the step printed), drift, error, and the human's note. Output is
 withheld by default: set `retrieve_output: true` on every step whose successful
@@ -169,7 +179,7 @@ Exit codes:
 On 21, never retry: report it to the human. On 31, back off; do not re-file in a
 loop. On 32, run `gatehouse whoami` and let the CLI refresh its cached token.
 
-**7. Capture a denial when needed.** If a wrapped command emitted the nono
+**8. Capture a denial when needed.** If a wrapped command emitted the nono
 denial, `gatehouse wrap -- <argv…>` tees its output and files a denial record:
 
 ```sh
