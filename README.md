@@ -35,6 +35,14 @@ step. It is a real local system, not a mock.
 Desktop review and the same request at 390 px. Screenshots use the seeded demo
 state; nothing was approved.
 
+## The castle
+
+The logo is a switcher. Hover it to move between local tools — gatehouse for
+human approval, [barbican](../barbican) for the command policy the agent may use
+without asking. The menu is static links, never a proxy: a remote session cannot
+use gatehouse to reach an unauthenticated loopback service. Configure additional
+tools in `~/.config/gatehouse/tools.json`. See [docs/CASTLE.md](docs/CASTLE.md).
+
 ## Install
 
 Prerequisites: **Go 1.24 or newer** and [nono] on `PATH`.
@@ -201,6 +209,7 @@ Never test approvals against a production serve, real state, or port 4137. See
 | [docs/INSTALL.md](docs/INSTALL.md) | Build, environment, state, nono grants, exit codes |
 | [docs/ONBOARDING.md](docs/ONBOARDING.md) | First-run `/setup`, the shared passphrase, remote access |
 | [docs/SERVICE.md](docs/SERVICE.md) | Start `serve` at login with a macOS LaunchAgent |
+| [docs/CASTLE.md](docs/CASTLE.md) | The logo switcher: `tools.json`, link rules, remote filtering |
 | [docs/REMOTE-LOGIN.md](docs/REMOTE-LOGIN.md) | Remote binding, login, per-approval passphrase proof |
 | [docs/LOCAL-TOUCH.md](docs/LOCAL-TOUCH.md) | Touch ID and passphrase helpers, endpoints, threat notes |
 | [docs/RESPONSES.md](docs/RESPONSES.md) | The seven review responses: scoped, full, resume, needs-info, deny, info, profile |

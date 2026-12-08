@@ -825,6 +825,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.renderMobileAudit(w, r, framed, flash)
 		return
 	}
+	if r.Method == http.MethodGet && path == "/m/tools" {
+		s.renderMobileTools(w, r, framed, flash)
+		return
+	}
 	if r.Method == http.MethodGet {
 		if rest, ok := strings.CutPrefix(path, "/m/r/"); ok {
 			if id, ok := strings.CutSuffix(rest, "/reply"); ok && id != "" && !strings.Contains(id, "/") {

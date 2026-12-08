@@ -123,6 +123,8 @@ type pageData struct {
 	// non-loopback request; loopback never needs or shows a login.
 	LoggedIn bool
 	Remote   bool
+	// Tools is the castle switcher: static links, never a proxy.
+	Tools []toolLink
 
 	// Login page fields.
 	LoginDisabled bool
@@ -523,6 +525,7 @@ func (s *Server) basePage(r *http.Request, title, active, csp string) pageData {
 		style = template.CSS(string(mobileCSS))
 	}
 	_, registered := s.loadPasskey()
+	remote := r != nil && !isLocalAddr(remoteIP(r))
 	return pageData{
 		Title:             title,
 		Active:            active,
@@ -540,7 +543,8 @@ func (s *Server) basePage(r *http.Request, title, active, csp string) pageData {
 		PasskeyRegistered: registered,
 		LocalhostURL:      s.localhostOrigin(),
 		LoggedIn:          s.hasRemoteSession(r),
-		Remote:            r != nil && !isLocalAddr(remoteIP(r)),
+		Remote:            remote,
+		Tools:             loadTools(remote),
 		SetupCodePath:     core.HomeShort(s.store.Paths().SetupCode),
 		TouchKeyPath:      core.HomeShort(s.store.Paths().TouchKey),
 		PassphrasePath:    core.HomeShort(s.store.Paths().Passphrase),
@@ -821,6 +825,13 @@ func (s *Server) renderMobileAudit(w http.ResponseWriter, r *http.Request, frame
 	data.Audit = reversed
 	data.AuditHealth = core.VerifyJournal(s.store.Paths().Journal, core.VerifyOptions{Policy: core.DefaultJournalPolicy()})
 	s.render(w, http.StatusOK, "mobile_audit.html", data)
+}
+
+func (s *Server) renderMobileTools(w http.ResponseWriter, r *http.Request, framed bool, flash string) {
+	data := s.basePage(r, "Castle", "mobile", cspMobile)
+	data.Flash = flash
+	data.Framed = framed
+	s.render(w, http.StatusOK, "mobile_tools.html", data)
 }
 
 func (s *Server) renderRefused(w http.ResponseWriter, r *http.Request) {

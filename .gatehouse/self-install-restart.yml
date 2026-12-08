@@ -1,0 +1,54 @@
+# Reusable self-update runbook for the gatehouse service.
+#
+# File it from the repository with:
+#   gatehouse request .gatehouse/self-install-restart.yml --wait
+#
+# Step 1 builds and installs the binaries from $HOME/Projects/gatehouse.
+# Step 2 restarts the launchd job after the request has been recorded. It forks,
+# calls setsid() so it has left serve's process group, closes the executor's
+# pipes, waits five seconds, then runs launchctl kickstart. Without the detach,
+# the kickstart would kill the executor mid-step.
+gatehouse: 1
+summary: Build and install gatehouse, then restart its launchd service
+rationale: >-
+  The install writes the gatehouse binaries outside the sandbox into the user's
+  bin directory, and restarting the launchd job is a host-only operation. The
+  restart step forks and calls setsid(), so it has left serve's process group
+  before launchctl kickstart replaces the service; closing the pipes and waiting
+  five seconds lets the executor record this request first. The runbook uses
+  $HOME and Python 3, so it stays portable across checkouts.
+mode: host
+ttl: 15m
+steps:
+  - name: Install gatehouse binaries
+    run:
+      - python3
+      - -c
+      - |
+        import os
+        os.chdir(os.path.join(os.environ["HOME"], "Projects", "gatehouse"))
+        os.execvp("make", ["make", "install"])
+    timeout: 900s
+    expect: {exit: 0}
+
+  - name: Restart gatehouse after this request is recorded
+    run:
+      - python3
+      - -c
+      - |
+        import os
+        import time
+
+        if os.fork() == 0:
+            os.setsid()
+            null = os.open(os.devnull, os.O_RDWR)
+            os.dup2(null, 0)
+            os.dup2(null, 1)
+            os.dup2(null, 2)
+            time.sleep(5)
+            os.execv("/bin/launchctl", [
+                "launchctl", "kickstart", "-k", "gui/%d/gatehouse" % os.getuid(),
+            ])
+        os._exit(0)
+    timeout: 30s
+    expect: {exit: 0}

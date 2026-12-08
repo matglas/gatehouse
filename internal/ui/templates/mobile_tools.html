@@ -1,0 +1,32 @@
+{{define "mobile_tools.html"}}{{template "m_head" .}}
+<header class="m-top">
+  <div class="m-brand"><span class="m-mark"><i></i><i></i><i></i></span>gatehouse</div>
+  <span class="m-topmeta">castle</span>
+</header>
+
+<div class="m-scroll">
+  <h1 class="m-h1">The castle</h1>
+  <p class="m-sub">Local tools. Links only; nothing is proxied.</p>
+
+  <div class="m-list">
+    {{range .Tools}}{{if .Current}}
+    <div class="m-card">
+      <div class="m-card-top"><span class="m-pill b-needs_you"><i></i>current</span></div>
+      <div class="m-card-title">{{.Name}}</div>
+      <div class="m-card-meta">{{.Role}}</div>
+    </div>
+    {{else}}
+    <a class="m-card" href="{{.URL}}" rel="noreferrer">
+      <div class="m-card-title">{{.Name}} <span class="dim">↗</span></div>
+      <div class="m-card-meta">{{.Role}}</div>
+    </a>
+    {{end}}{{end}}
+  </div>
+</div>
+
+<nav class="m-tabs">
+  <a href="/m">Inbox<span>{{.Waiting}}</span></a>
+  <a href="/m/audit">Audit</a>
+  <a class="on" href="/m/tools">Castle</a>
+</nav>
+{{template "m_foot" .}}{{end}}

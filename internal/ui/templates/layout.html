@@ -16,10 +16,19 @@
 {{define "topbar"}}
 <body>
 <header class="top">
-  <a class="brand" href="/">
-    <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
-    <span class="brand-text">gatehouse<em>human gate</em></span>
-  </a>
+  <div class="brand-menu" tabindex="0" role="button" aria-haspopup="true" aria-label="Switch tool" title="Switch tool">
+    <span class="brand">
+      <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span class="brand-text">gatehouse<em>human gate</em></span>
+      <span class="brand-caret" aria-hidden="true">▾</span>
+    </span>
+    <div class="tool-menu">
+      <div class="tool-menu-inner">
+        <div class="tool-menu-head">the castle</div>
+        {{range .Tools}}{{if .Current}}<span class="tool on"><span class="tool-name">{{.Name}}</span><span class="tool-role">{{.Role}}</span></span>{{else}}<a class="tool" href="{{.URL}}" rel="noreferrer"><span class="tool-name">{{.Name}}</span><span class="tool-role">{{.Role}}</span></a>{{end}}{{end}}
+      </div>
+    </div>
+  </div>
   <nav class="navs">
     <a class="nav {{if eq .Active "inbox"}}on{{end}}" href="/">Inbox<span class="nav-n">{{.Waiting}}</span></a>
     <a class="nav {{if eq .Active "audit"}}on{{end}}" href="/audit">Audit</a>
