@@ -1,9 +1,10 @@
 # The castle switcher
 
 The gatehouse logo is the castle map: hover it (or focus it with the keyboard) to
-switch to another local tool. The switcher is **links only**. Gatehouse never
-proxies another tool, because a remote gatehouse session must not become a path
-into unauthenticated loopback services.
+switch to another local tool. Barbican's logo is the same map; both read this
+file. The switcher is **links only**. Gatehouse never proxies another tool,
+because a remote gatehouse session must not become a path into unauthenticated
+loopback services.
 
 ## Defaults
 
