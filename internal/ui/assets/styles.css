@@ -198,22 +198,21 @@ main { width: 100%; max-width: 1220px; margin: 0 auto; padding: 26px 28px 60px; 
 .row-side { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: 8px; }
 .row-trigger { font-size: 10.5px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.08em; }
 
-.chip {
-  font-size: 10.5px; line-height: 1; padding: 4px 7px; border-radius: 5px;
-  background: #1a1f27; color: var(--muted); border: 1px solid var(--line-2);
-  white-space: nowrap;
-}
-.chip.c-net { color: #8fc4f5; border-color: #24384a; background: #111c26; }
-.chip.c-danger { color: #f2949a; border-color: #452830; background: #1d1214; }
-.chip.c-warn { color: #e6bd7f; border-color: #453a24; background: #1d1810; }
-.chip.c-ghost { color: var(--dim); background: transparent; }
-
-.badge {
+/* State badges and risk chips share one pill: same box, same type, same
+   radius, and the same inherited line height. Colour carries the meaning;
+   the dot is the only structural difference because it marks a live state,
+   not a risk flag. */
+.chip, .badge {
   display: inline-flex; align-items: center; gap: 6px;
-  font-size: 10.5px; letter-spacing: 0.02em; padding: 4px 9px; border-radius: 20px;
+  font-size: 10.5px; letter-spacing: 0.02em;
+  padding: 4px 9px; border-radius: 20px;
   border: 1px solid var(--line-2); background: var(--panel-2); color: var(--muted);
   white-space: nowrap;
 }
+.chip.c-net { color: var(--blue); border-color: #24384a; background: #111a24; }
+.chip.c-danger { color: var(--red); border-color: #452830; background: #1d1214; }
+.chip.c-warn { color: var(--amber); border-color: #4a3c1e; background: #1d1811; }
+.chip.c-ghost { color: var(--dim); background: transparent; }
 .badge i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .b-needs_you { color: var(--amber); border-color: #4a3c1e; background: #1d1811; }
 .b-needs_info { color: var(--blue); border-color: #24384a; background: #111a24; }
