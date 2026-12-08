@@ -788,6 +788,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJS(w, detailJS)
 		return
 	}
+	if path == "/inbox.js" {
+		writeJS(w, inboxJS)
+		return
+	}
 	if path == "/countdown.js" {
 		writeJS(w, countdownJS)
 		return

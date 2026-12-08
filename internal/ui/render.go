@@ -42,6 +42,9 @@ var watchJS []byte
 //go:embed assets/detail.js
 var detailJS []byte
 
+//go:embed assets/inbox.js
+var inboxJS []byte
+
 //go:embed assets/countdown.js
 var countdownJS []byte
 
@@ -64,14 +67,24 @@ var (
 	// The proof page only uses it for copy buttons and a no-reload status poll;
 	// it works without JavaScript.
 	cspJS = "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-" + stylesHash + "'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+	// cspInbox is cspJS without frame-ancestors: the inbox is read-only (rows
+	// are links, never forms) and stays frameable, as it was before it polled.
+	// The decision, proof and config pages keep frame-ancestors 'none'.
+	cspInbox = "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-" + stylesHash + "'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'"
 )
 
 var templates = template.Must(template.New("gatehouse").Funcs(templateFuncs()).ParseFS(templateFiles, "templates/*.html"))
 
-// inboxRefreshSeconds is how often the inbox reloads so newly filed requests
-// appear without a manual reload. The pages are server-rendered without
-// JavaScript, so a meta refresh is the whole mechanism.
+// inboxRefreshSeconds is the desktop inbox's scriptless fallback: a browser
+// without JavaScript still reloads the page this often. inbox.js polls at the
+// same cadence and reloads only when the inbox version actually changes, so a
+// quiet inbox never navigates (and never flickers its tab).
 const inboxRefreshSeconds = 5
+
+// mobileInboxRefreshSeconds slows the mobile inbox's meta refresh. The mobile
+// pages stay server-rendered without JavaScript; 15s is a compromise between
+// picking up new work and not resetting the list under a thumb.
+const mobileInboxRefreshSeconds = 15
 
 type filterView struct {
 	ID    string
@@ -183,6 +196,16 @@ type pageData struct {
 	WatchNewest  string
 	WatchTotal   int
 	WatchSeconds int
+
+	// Inbox watcher. The inbox polls the same cheap version endpoint and
+	// reloads only when the version changes, so a quiet inbox never
+	// navigates. InboxUpdated is the page's baseline; InboxNow is the server
+	// clock at render time, used to keep relative ages honest without a
+	// reload. The baseline deliberately carries no request ids: a filtered
+	// view must not disclose the ids it hides.
+	InboxWatch   bool
+	InboxUpdated int64
+	InboxNow     int64
 
 	// Local enrollment commands, resolved from the running helper directory.
 	TouchEnrollCommand   string
@@ -656,13 +679,21 @@ func (s *Server) renderInbox(w http.ResponseWriter, r *http.Request, filter, fla
 		filter = "needs_you"
 	}
 	views := s.store.Views()
+	// Baseline the watcher computes before sorting: /inbox/version reads store
+	// order too, so the page and the poll always agree.
+	version := inboxVersionOf(views)
 	sortViews(views)
-	data := s.basePage(r, "Inbox", "inbox", cspHTML)
+	data := s.basePage(r, "Inbox", "inbox", cspInbox)
 	data.Flash = flash
 	data.Filter = filter
-	// The inbox must pick up requests filed after the page loaded. Without a
-	// refresh the only way to see a new request is a manual reload.
-	data.Refresh = inboxRefreshSeconds
+	// The inbox must pick up requests filed after the page loaded, but a full
+	// reload every few seconds is noisy: inbox.js polls the cheap version and
+	// reloads only on a real change. Without JavaScript the <noscript> meta
+	// refresh keeps the old behaviour.
+	data.InboxWatch = true
+	data.InboxUpdated = version.Updated
+	data.InboxNow = time.Now().UnixMilli()
+	data.RefreshNoJS = inboxRefreshSeconds
 	data.Filters = filterViews(data.Counts, data.Total, filter, false)
 	for _, r := range views {
 		if matchesFilter(r, filter) {
@@ -788,7 +819,7 @@ func (s *Server) renderMobileInboxStatus(w http.ResponseWriter, r *http.Request,
 	data.Flash = flash
 	data.Framed = framed
 	data.Filter = filter
-	data.Refresh = inboxRefreshSeconds
+	data.Refresh = mobileInboxRefreshSeconds
 	data.Filters = filterViews(data.Counts, data.Total, filter, true)
 	for _, r := range views {
 		if matchesFilter(r, filter) {

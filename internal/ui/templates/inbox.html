@@ -2,7 +2,7 @@
 <section class="page-head">
   <div>
     <h1>Inbox</h1>
-    <p class="sub">{{.Waiting}} waiting on you · {{.Counts.Running}} executing · {{if .Total}}oldest {{ago .Oldest}}{{else}}empty{{end}}</p>
+    <p class="sub">{{.Waiting}} waiting on you · {{.Counts.Running}} executing · {{if .Total}}oldest <span data-ts="{{.Oldest}}">{{ago .Oldest}}</span>{{else}}empty{{end}}</p>
   </div>
   <div class="head-note">deny by default · approvals are single-use and expire in 15m</div>
 </section>
@@ -11,10 +11,11 @@
   {{range .Filters}}<a class="filter {{if .On}}on{{end}}" href="/?f={{.ID}}">{{.Label}}<span>{{.Count}}</span></a>{{end}}
 </div>
 
-<div class="rows">
+<div class="rows" id="gh-inbox" data-version-url="/inbox/version" data-total="{{.Total}}" data-updated="{{.InboxUpdated}}" data-now="{{.InboxNow}}">
   {{if .Empty}}{{template "inbox_empty" .}}{{end}}
   {{range .Requests}}{{template "row" .}}{{end}}
 </div>
+{{if .InboxWatch}}<script src="/inbox.js" defer></script>{{end}}
 {{template "foot" .}}{{end}}
 
 {{define "inbox_empty"}}{{if eq .Total 0}}
@@ -42,7 +43,7 @@
       <span class="mono">{{.ID}}</span>
       <span>{{.Agent}} <span class="dim">@</span> <span class="mono">{{.Pane}}</span></span>
       <span class="dim trunc">{{.Cwd}}</span>
-      <span class="dim">{{ago .Created}}</span>
+      <span class="dim" data-ts="{{.Created}}">{{ago .Created}}</span>
     </div>
     <div class="row-flags">{{template "chips" .}}<span class="chip c-ghost">{{len .Steps}} step{{if gt (len .Steps) 1}}s{{end}}</span></div>
   </div>

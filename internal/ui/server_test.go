@@ -837,18 +837,88 @@ func TestFaviconServed(t *testing.T) {
 	}
 }
 
-func TestInboxAutoRefreshesForNewRequests(t *testing.T) {
+func TestInboxWatchesInsteadOfReloading(t *testing.T) {
 	ts := newTestServer(t)
 	// Nothing is running yet; a request is merely waiting for a decision.
-	ts.create(t, "ses-inbox-refresh", nil)
+	created := ts.create(t, "ses-inbox-refresh", nil)
 
-	for _, path := range []string{"/", "/?f=needs_you", "/m"} {
-		status, html, _ := ts.get(t, path)
+	for _, path := range []string{"/", "/?f=needs_you"} {
+		status, html, headers := ts.get(t, path)
 		if status != http.StatusOK {
 			t.Fatalf("GET %s = %d", path, status)
 		}
-		if !strings.Contains(html, `http-equiv="refresh" content="5"`) {
-			t.Fatalf("GET %s does not auto-refresh:\n%s", path, html)
+		for _, want := range []string{
+			`id="gh-inbox"`,
+			`data-version-url="/inbox/version"`,
+			`data-total="1"`,
+			`src="/inbox.js"`,
+			// The scriptless fallback keeps old behaviour without a browser
+			// that can poll.
+			`<noscript><meta http-equiv="refresh" content="5"></noscript>`,
+		} {
+			if !strings.Contains(html, want) {
+				t.Fatalf("GET %s missing %q:\n%s", path, want, html)
+			}
+		}
+		if !strings.Contains(html, `data-updated="`) || strings.Contains(html, `data-updated="0"`) {
+			t.Fatalf("GET %s has no inbox version baseline:\n%s", path, html)
+		}
+		// The watcher baseline must not leak the ids of filtered-out rows.
+		if strings.Contains(html, `data-newest=`) {
+			t.Fatalf("GET %s embeds request ids in the watcher baseline:\n%s", path, html)
+		}
+		// Only the <noscript> fallback may navigate on a timer; the visible
+		// page must stay put until the inbox actually changes.
+		if n := strings.Count(html, `http-equiv="refresh"`); n != 1 {
+			t.Fatalf("GET %s has %d meta refreshes, want only the noscript fallback:\n%s", path, n, html)
+		}
+		csp := headers.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "connect-src 'self'") {
+			t.Fatalf("GET %s CSP does not allow the inbox watcher: %q", path, csp)
+		}
+	}
+
+	// A running request must not sneak in the layout's 5s fallback refresh.
+	st := *ts.store.Status(created.ID)
+	st.State = core.StateRunning
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	_, runningHTML, _ := ts.get(t, "/")
+	if n := strings.Count(runningHTML, `http-equiv="refresh"`); n != 1 {
+		t.Fatalf("running inbox has %d meta refreshes, want only the noscript fallback:\n%s", n, runningHTML)
+	}
+
+	// Mobile keeps the server-rendered meta refresh, slower than before, and
+	// must not pull in the desktop script.
+	status, mobile, mobileHeaders := ts.get(t, "/m")
+	if status != http.StatusOK {
+		t.Fatalf("GET /m = %d", status)
+	}
+	if !strings.Contains(mobile, `http-equiv="refresh" content="15"`) {
+		t.Fatal("mobile inbox does not auto-refresh")
+	}
+	if strings.Contains(mobile, "/inbox.js") {
+		t.Fatal("mobile inbox references the desktop watcher")
+	}
+	if csp := mobileHeaders.Get("Content-Security-Policy"); strings.Contains(csp, "script-src") {
+		t.Fatalf("mobile inbox opted into scripts: %q", csp)
+	}
+}
+
+func TestInboxScriptServed(t *testing.T) {
+	ts := newTestServer(t)
+
+	status, js, header := ts.get(t, "/inbox.js")
+	if status != http.StatusOK {
+		t.Fatalf("GET /inbox.js = %d", status)
+	}
+	if ct := header.Get("Content-Type"); !strings.HasPrefix(ct, "application/javascript") {
+		t.Fatalf("inbox.js Content-Type = %q", ct)
+	}
+	for _, want := range []string{"gh-inbox", "data-version-url", "data-ts"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("inbox.js missing %q", want)
 		}
 	}
 }
@@ -857,12 +927,14 @@ func TestInboxVersionReportsNewInboxItems(t *testing.T) {
 	ts := newTestServer(t)
 
 	read := func() (int, string, struct {
-		Total  int    `json:"total"`
-		Newest string `json:"newest"`
+		Total   int    `json:"total"`
+		Newest  string `json:"newest"`
+		Updated int64  `json:"updated"`
 	}) {
 		var v struct {
-			Total  int    `json:"total"`
-			Newest string `json:"newest"`
+			Total   int    `json:"total"`
+			Newest  string `json:"newest"`
+			Updated int64  `json:"updated"`
 		}
 		status, body, header := ts.get(t, "/inbox/version")
 		if status != http.StatusOK {
@@ -878,7 +950,7 @@ func TestInboxVersionReportsNewInboxItems(t *testing.T) {
 	}
 
 	_, _, empty := read()
-	if empty.Total != 0 || empty.Newest != "" {
+	if empty.Total != 0 || empty.Newest != "" || empty.Updated != 0 {
 		t.Fatalf("empty version = %+v", empty)
 	}
 
@@ -886,6 +958,9 @@ func TestInboxVersionReportsNewInboxItems(t *testing.T) {
 	_, _, one := read()
 	if one.Total != 1 || one.Newest != first.ID {
 		t.Fatalf("version after first = %+v, want total 1 newest %s", one, first.ID)
+	}
+	if one.Updated == 0 {
+		t.Fatalf("version updated = 0, want the request's change time")
 	}
 
 	second := ts.create(t, "ses-version-two", nil)
@@ -895,6 +970,24 @@ func TestInboxVersionReportsNewInboxItems(t *testing.T) {
 	}
 	if two.Newest != first.ID && two.Newest != second.ID {
 		t.Fatalf("version newest = %q, want one of the filed requests", two.Newest)
+	}
+
+	// A state flip on an existing request must move Updated even though the
+	// total and newest id stay the same; that is how the inbox watcher
+	// notices a queued request starting without a new request arriving.
+	before := two.Updated
+	st := *ts.store.Status(first.ID)
+	st.State = core.StateRunning
+	st.Updated = before + 1000
+	if err := ts.store.SaveStatus(st); err != nil {
+		t.Fatal(err)
+	}
+	_, _, flipped := read()
+	if flipped.Total != two.Total || flipped.Newest != two.Newest {
+		t.Fatalf("state flip changed total/newest: %+v -> %+v", two, flipped)
+	}
+	if flipped.Updated <= before {
+		t.Fatalf("state flip did not move updated: %d -> %d", before, flipped.Updated)
 	}
 
 	res, _ := ts.postForm(t, "/inbox/version", url.Values{})
