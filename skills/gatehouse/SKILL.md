@@ -205,8 +205,10 @@ denial text into the rationale.
   human click ("Approve agent retrieval"); the `retrieve_output` flag only asks.
 - Never restart `serve` from a step, or via a submitted launchd job: the
   kickstart kills the executor mid-step, and `launchctl submit` jobs are
-  keep-alive, so the restart becomes a loop. Hand the one-line restart to the
-  human, or use a command that has left `serve`'s process group.
+  keep-alive, so the restart becomes a loop. `gatehouse service restart`
+  refuses inside the job (and on `GATEHOUSE_STEP=1`), but the rule is still
+  yours. Hand the one-line restart to the human, or use a command that has left
+  `serve`'s process group.
 
 ## Troubleshooting
 

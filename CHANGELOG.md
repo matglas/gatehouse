@@ -8,6 +8,13 @@ All notable changes to gatehouse are documented here. The format follows
 
 ### Added
 
+- `gatehouse service restart [--dry-run] [--force]`: restart the launchd job
+  from outside the job (`kickstart -k`, or bootstrap/enable when unloaded), wait
+  up to 5s for the new pid, and warn when launchd runs a different binary than
+  the one invoked. It refuses inside the job (`XPC_SERVICE_NAME=gatehouse` or
+  `GATEHOUSE_STEP=1`) unless `--force` is set. `gatehouse service status` now
+  reports a plist that is unreadable in the current sandbox as not visible
+  instead of failing.
 - Optional native approval popup built with [Rune](https://github.com/anomalyco/rune)
   in `tools/gatehouse-notify/`, plus the read-only `GET /inbox/notify` JSON
   snapshot it polls. `make notify` builds it into `bin/gatehouse-notify`; the

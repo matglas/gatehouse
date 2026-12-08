@@ -115,8 +115,10 @@ and passphrase details: [docs/LOCAL-TOUCH.md](docs/LOCAL-TOUCH.md).
 ### Start at login
 
 On macOS, `gatehouse service install` installs a per-user LaunchAgent that
-starts `serve` at login and keeps it running. Run it yourself, outside nono;
-agents must never install or load the service. Details:
+starts `serve` at login and keeps it running. After upgrading the binary,
+`gatehouse service restart` replaces the running process and waits for the new
+pid. Run both yourself, outside nono and outside the job; agents must never
+install, load, or restart the service. Details:
 [docs/SERVICE.md](docs/SERVICE.md).
 
 ## How approval works

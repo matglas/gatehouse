@@ -12,7 +12,7 @@ loopback services.
 {
   "tools": [
     { "name": "gatehouse", "role": "human gate", "url": "/" },
-    { "name": "barbican", "role": "command guard", "url": "http://127.0.0.1:4138/" }
+    { "name": "barbican", "role": "command guard", "url": "http://localhost:4138/" }
   ]
 }
 ```
@@ -29,7 +29,7 @@ Create `$XDG_CONFIG_HOME/gatehouse/tools.json` (default
 {
   "tools": [
     { "name": "gatehouse", "role": "human gate", "url": "/" },
-    { "name": "barbican", "role": "command guard", "url": "http://127.0.0.1:4138/" },
+    { "name": "barbican", "role": "command guard", "url": "http://localhost:4138/" },
     { "name": "armory",   "role": "capabilities",  "url": "https://armory.example/" }
   ]
 }
@@ -53,7 +53,7 @@ It uses the same remote filtering.
 
 ```sh
 cd ~/Projects/barbican
-node src/cli.ts serve            # http://127.0.0.1:4138/
+node src/cli.ts serve            # http://localhost:4138/
 ```
 
 `barbican serve` is read-only, binds loopback only, and exposes `report`, `rules`,

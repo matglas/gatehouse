@@ -14,9 +14,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -74,10 +76,15 @@ type Options struct {
 	// DryRun prints/returns the plan without writing the plist, creating
 	// directories, or running launchctl.
 	DryRun bool
-	// Force overwrites an existing plist.
+	// Force overwrites an existing plist for Install, and overrides Restart's
+	// refusal to run from inside the gatehouse job.
 	Force bool
+	// RestartTimeout bounds how long Restart waits for a new pid. Zero uses 5s.
+	RestartTimeout time.Duration
 	// Runner executes launchctl. Nil uses /bin/launchctl.
 	Runner Runner
+	// Stat inspects filesystem paths. Nil uses os.Stat.
+	Stat func(string) (os.FileInfo, error)
 }
 
 // Paths are the absolute paths used by the service.
@@ -106,6 +113,7 @@ type resolved struct {
 	dryRun      bool
 	force       bool
 	runner      Runner
+	stat        func(string) (os.FileInfo, error)
 	agentDir    string
 	launchAgent string
 }
@@ -185,6 +193,10 @@ func (o Options) resolve() (resolved, error) {
 	}
 	if r.runner == nil {
 		r.runner = execRunner{}
+	}
+	r.stat = o.Stat
+	if r.stat == nil {
+		r.stat = os.Stat
 	}
 	return r, nil
 }
@@ -293,37 +305,180 @@ func Uninstall(opts Options) (commands []string, err error) {
 
 // StatusReport is the observed LaunchAgent state.
 type StatusReport struct {
-	PlistPath   string
+	PlistPath string
+	// PlistExists is false when the plist is absent or cannot be inspected.
 	PlistExists bool
-	Loaded      bool
-	Detail      string
+	// PlistVisible is false when the plist cannot be inspected from this
+	// sandbox (permission denied), as opposed to genuinely missing.
+	PlistVisible bool
+	Loaded       bool
+	Detail       string
 }
 
 // Status reports whether the plist exists and whether launchd has the job
-// loaded. It never writes anything.
+// loaded. A plist that is unreadable from the current sandbox is reported as
+// not visible rather than as an error, so launchd state is still useful. It
+// never writes anything.
 func Status(opts Options) (StatusReport, error) {
 	r, err := opts.resolve()
 	if err != nil {
 		return StatusReport{}, err
 	}
-	report := StatusReport{PlistPath: r.plistPath}
-	if _, statErr := os.Stat(r.plistPath); statErr == nil {
+	report := StatusReport{PlistPath: r.plistPath, PlistVisible: true}
+	if _, statErr := r.stat(r.plistPath); statErr == nil {
 		report.PlistExists = true
+	} else if os.IsPermission(statErr) {
+		report.PlistVisible = false
 	} else if !os.IsNotExist(statErr) {
 		return report, fmt.Errorf("service: inspect %s: %w", r.plistPath, statErr)
 	}
 
-	if out, runErr := r.runner.Run(launchctlPath, "print", r.launchAgent); runErr == nil {
-		report.Loaded = true
-		report.Detail = strings.TrimSpace(string(out))
-		return report, nil
-	}
-	// Older macOS releases are more reliable with `launchctl list <label>`.
-	if out, runErr := r.runner.Run(launchctlPath, "list", Label); runErr == nil {
+	if out, loaded := r.jobStatus(); loaded {
 		report.Loaded = true
 		report.Detail = strings.TrimSpace(string(out))
 	}
 	return report, nil
+}
+
+// RestartResult describes the observed restart.
+type RestartResult struct {
+	// Loaded reports whether the job was already loaded before the restart.
+	Loaded bool
+	// Pid is the replacement process pid, when launchd reported one.
+	Pid int
+	// Program is the executable path recorded in the loaded job, if any.
+	Program string
+	// Executable is the gatehouse binary this process ran.
+	Executable string
+}
+
+// InsideJob reports whether this process descends from the gatehouse
+// LaunchAgent (launchd sets XPC_SERVICE_NAME for the job and its children) or
+// from a gatehouse execution step (GATEHOUSE_STEP).
+func InsideJob() bool {
+	return os.Getenv("XPC_SERVICE_NAME") == Label || os.Getenv("GATEHOUSE_STEP") == "1"
+}
+
+const (
+	defaultRestartTimeout = 5 * time.Second
+	restartPollInterval   = 100 * time.Millisecond
+)
+
+var (
+	jobPIDLine     = regexp.MustCompile(`(?m)^\s*pid = ([0-9]+)\s*$`)
+	jobProgramLine = regexp.MustCompile(`(?m)^\s*program = (.+?)\s*$`)
+	// `launchctl list <label>` prints "<pid>\t<status>\t<label>" on releases
+	// where `launchctl print` is unavailable.
+	jobListPIDLine = regexp.MustCompile(`(?m)^([0-9]+)[\t ]`)
+)
+
+// Restart asks launchd to replace the running serve process. It refuses when
+// invoked from inside the job unless opts.Force is set, because `kickstart -k`
+// kills the caller (and any step it is running) before the replacement starts.
+// It then waits up to opts.RestartTimeout (default 5s) for a new pid. In
+// dry-run mode it returns the planned commands without running launchctl.
+func Restart(opts Options) (RestartResult, []string, error) {
+	r, err := opts.resolve()
+	if err != nil {
+		return RestartResult{}, nil, err
+	}
+	if InsideJob() && !r.force && !r.dryRun {
+		return RestartResult{}, nil, fmt.Errorf("service: refusing to restart from inside the gatehouse job: kickstart would kill this process and any step it is running before launchd starts the replacement; run it from a terminal outside the job, or pass --force")
+	}
+
+	out, loaded := r.jobStatus()
+	beforePID, program := parseJob(out)
+	result := RestartResult{Loaded: loaded, Program: program, Executable: r.executable}
+	commands := make([]string, 0, 3)
+
+	if loaded {
+		commands = append(commands, formatCommand(launchctlPath, "kickstart", "-k", r.launchAgent))
+	} else {
+		if _, statErr := r.stat(r.plistPath); statErr != nil {
+			if os.IsNotExist(statErr) {
+				return result, commands, fmt.Errorf("service: %s is not installed; run 'gatehouse service install' first", r.plistPath)
+			}
+			if os.IsPermission(statErr) {
+				return result, commands, fmt.Errorf("service: cannot read %s from here (permission denied; run outside nono)", r.plistPath)
+			}
+			return result, commands, fmt.Errorf("service: inspect %s: %w", r.plistPath, statErr)
+		}
+		commands = append(commands,
+			formatCommand(launchctlPath, "bootstrap", r.domain(), r.plistPath),
+			formatCommand(launchctlPath, "enable", r.launchAgent))
+	}
+
+	if r.dryRun {
+		return result, commands, nil
+	}
+
+	if loaded {
+		if out, runErr := r.runner.Run(launchctlPath, "kickstart", "-k", r.launchAgent); runErr != nil {
+			return result, commands, fmt.Errorf("service: launchctl kickstart: %w: %s", runErr, strings.TrimSpace(string(out)))
+		}
+	} else {
+		if out, runErr := r.runner.Run(launchctlPath, "bootstrap", r.domain(), r.plistPath); runErr != nil {
+			return result, commands, fmt.Errorf("service: launchctl bootstrap: %w: %s", runErr, strings.TrimSpace(string(out)))
+		}
+		if out, runErr := r.runner.Run(launchctlPath, "enable", r.launchAgent); runErr != nil {
+			return result, commands, fmt.Errorf("service: launchctl enable: %w: %s", runErr, strings.TrimSpace(string(out)))
+		}
+	}
+
+	timeout := opts.RestartTimeout
+	if timeout <= 0 {
+		timeout = defaultRestartTimeout
+	}
+	pid, waitErr := r.waitForPID(beforePID, timeout)
+	if waitErr != nil {
+		return result, commands, waitErr
+	}
+	result.Loaded = true
+	result.Pid = pid
+	return result, commands, nil
+}
+
+func (r resolved) domain() string {
+	return "gui/" + strconv.Itoa(r.uid)
+}
+
+// jobStatus returns launchctl print output and whether the job is loaded,
+// falling back to `launchctl list` on older macOS releases.
+func (r resolved) jobStatus() ([]byte, bool) {
+	if out, runErr := r.runner.Run(launchctlPath, "print", r.launchAgent); runErr == nil {
+		return out, true
+	}
+	if out, runErr := r.runner.Run(launchctlPath, "list", Label); runErr == nil {
+		return out, true
+	}
+	return nil, false
+}
+
+func parseJob(out []byte) (pid int, program string) {
+	if m := jobPIDLine.FindSubmatch(out); m != nil {
+		pid, _ = strconv.Atoi(string(m[1]))
+	} else if m := jobListPIDLine.FindSubmatch(out); m != nil {
+		pid, _ = strconv.Atoi(string(m[1]))
+	}
+	if m := jobProgramLine.FindSubmatch(out); m != nil {
+		program = strings.TrimSpace(string(m[1]))
+	}
+	return pid, program
+}
+
+func (r resolved) waitForPID(prev int, timeout time.Duration) (int, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		if out, loaded := r.jobStatus(); loaded {
+			if pid, _ := parseJob(out); pid > 0 && pid != prev {
+				return pid, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return 0, fmt.Errorf("service: launchd did not report a new pid within %s; check %s and 'gatehouse service status'", timeout, r.stderrLog)
+		}
+		time.Sleep(restartPollInterval)
+	}
 }
 
 func loadCommands(r resolved) []string {

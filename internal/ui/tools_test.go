@@ -29,7 +29,7 @@ func TestToolsConfigOverridesAndNormalizes(t *testing.T) {
 	}
 	body := `{"tools":[
 	  {"name":"gatehouse","role":"human gate","url":"/"},
-	  {"name":"barbican","role":"command guard","url":"http://127.0.0.1:4138/"},
+	  {"name":"barbican","role":"command guard","url":"http://localhost:4138/"},
 	  {"name":"armory","role":"capabilities","url":"https://armory.example/"},
 	  {"name":"bad","role":"bad","url":"javascript:alert(1)"}
 	]}`

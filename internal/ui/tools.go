@@ -28,7 +28,7 @@ type toolsConfig struct {
 	} `json:"tools"`
 }
 
-const defaultBarbicanURL = "http://127.0.0.1:4138/"
+const defaultBarbicanURL = "http://localhost:4138/"
 
 func defaultTools() []toolLink {
 	return []toolLink{

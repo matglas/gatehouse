@@ -62,9 +62,10 @@ const usage = `gatehouse — ask a human, once
   gatehouse journal fold
       Apply the 48h retention floor to sealed segments, recording each fold in
       the journal before its entries are dropped. Run it outside nono.
-  gatehouse service install|uninstall|status
+  gatehouse service install|uninstall|restart|status
       Install a macOS launchd LaunchAgent named "gatehouse" so 'serve' starts at
-      login, remove it, or report whether it is loaded. Run install outside nono.
+      login, remove it, restart the running job, or report whether it is loaded.
+      Run install and restart outside nono and outside the job.
   gatehouse version
       Print the version.
   gatehouse help
@@ -519,8 +520,16 @@ const serviceUsage = `gatehouse service — macOS launchd LaunchAgent
   gatehouse service uninstall
       Stop the LaunchAgent and remove its plist.
 
+  gatehouse service restart [--dry-run] [--force]
+      Replace the running LaunchAgent process with a fresh serve and wait up to
+      5s for the new pid. Run it from a terminal outside the job: kickstart
+      kills the caller and any step it is running. --force overrides the
+      inside-job refusal (dangerous).
+
   gatehouse service status
-      Report whether the plist exists and whether launchd has the job loaded.`
+      Report whether the plist exists and whether launchd has the job loaded.
+      A plist that is unreadable in the current sandbox is reported as not
+      visible instead of an error.`
 
 func serviceCommand(args []string) int {
 	if len(args) == 0 {
@@ -535,6 +544,8 @@ func serviceCommand(args []string) int {
 		return serviceInstall(args[1:])
 	case "uninstall":
 		return serviceUninstall(args[1:])
+	case "restart":
+		return serviceRestart(args[1:])
 	case "status":
 		return serviceStatus(args[1:])
 	default:
@@ -671,7 +682,10 @@ func serviceStatus(args []string) int {
 		return 1
 	}
 	plistState := "missing"
-	if report.PlistExists {
+	switch {
+	case !report.PlistVisible:
+		plistState = "not visible in this sandbox"
+	case report.PlistExists:
 		plistState = "present"
 	}
 	loaded := "not loaded"
@@ -680,6 +694,60 @@ func serviceStatus(args []string) int {
 	}
 	fmt.Fprintf(os.Stdout, "plist:   %s (%s)\n", report.PlistPath, plistState)
 	fmt.Fprintf(os.Stdout, "service: gatehouse (%s)\n", loaded)
+	return 0
+}
+
+func serviceRestart(args []string) int {
+	fs := flag.NewFlagSet("gatehouse service restart", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() { fmt.Fprintln(fs.Output(), serviceUsage) }
+
+	var opts service.Options
+	dryRun := fs.Bool("dry-run", false, "print the planned commands without restarting")
+	fs.BoolVar(&opts.Force, "force", false, "restart even when invoked from inside the serve job (dangerous)")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 1
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "gatehouse: unexpected service restart argument %q\n", fs.Arg(0))
+		return 1
+	}
+	opts.DryRun = *dryRun
+	if opts.Force && !opts.DryRun && service.InsideJob() {
+		fmt.Fprintln(os.Stderr, "gatehouse: warning: --force inside the gatehouse job; kickstart will kill this process")
+	}
+
+	result, commands, err := service.Restart(opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gatehouse: %v\n", err)
+		if len(commands) > 0 {
+			printCommands(commands)
+		}
+		return 1
+	}
+
+	if opts.DryRun {
+		fmt.Fprintln(os.Stdout, "dry run: nothing restarted")
+		printCommands(commands)
+		return 0
+	}
+
+	fmt.Fprintf(os.Stdout, "service: gatehouse (restarted, pid %d)\n", result.Pid)
+	fmt.Fprintln(os.Stdout, "commands run:")
+	printCommands(commands)
+	paths, pathsErr := service.PathsFor(opts)
+	if pathsErr == nil {
+		fmt.Fprintf(os.Stdout, "logs:    %s\n", paths.StdoutLog)
+		fmt.Fprintf(os.Stdout, "         %s\n", paths.StderrLog)
+	}
+	if result.Program != "" && result.Executable != "" && result.Program != result.Executable {
+		fmt.Fprintf(os.Stdout, "note:    launchd runs %s\n", result.Program)
+		fmt.Fprintf(os.Stdout, "         this command is %s\n", result.Executable)
+		fmt.Fprintln(os.Stdout, "         the restart keeps the plist binary; run 'gatehouse service install --force' to change it")
+	}
 	return 0
 }
 

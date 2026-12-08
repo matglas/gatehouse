@@ -120,6 +120,12 @@ It reports whether the plist is present and whether launchd currently has the
 job loaded. It checks `launchctl print gui/<uid>/gatehouse` and falls back to
 `launchctl list gatehouse` on older macOS releases.
 
+Inside nono, `~/Library/LaunchAgents` may be unreadable. In that case the plist
+is reported as *not visible in this sandbox* rather than as a missing plist, and
+the launchd state is still printed. `service restart` and `service uninstall`
+still need the plist and must run from a terminal outside nono when they have to
+bootstrap or remove it.
+
 Raw launchd checks:
 
 ```sh
@@ -145,6 +151,29 @@ tail -f ~/Library/Logs/gatehouse/serve.log ~/Library/Logs/gatehouse/serve.err.lo
 launchd rotates neither file. Truncate or rotate them yourself if they grow
 large; the service keeps the same open paths until it restarts.
 
+## Restart
+
+```sh
+gatehouse service restart
+```
+
+From a terminal outside the job, this is the convenience wrapper for
+`launchctl kickstart -k gui/$(id -u)/gatehouse`. It waits up to 5 seconds for
+launchd to report a new pid and prints the commands it ran, the pid, and the log
+paths. If the job is not loaded but the plist exists, it bootstraps and enables
+it instead of kicking.
+
+`--dry-run` prints the planned commands without calling launchctl. If launchd
+runs a different binary than the one you invoked, the output says so: a restart
+keeps the plist binary, so run `gatehouse service install --force` (or copy the
+new binary to the plist path) to change it.
+
+The command refuses to run from inside the job. launchd sets
+`XPC_SERVICE_NAME=gatehouse` for `serve` and every child, including execution
+steps, and steps also carry `GATEHOUSE_STEP=1`; either marker makes `restart`
+refuse with an explanation. `--force` overrides that refusal, but the process
+running the command is killed before it can report anything.
+
 ## Stop or remove
 
 Temporarily stop it:
@@ -158,7 +187,9 @@ Never restart the job from inside the job. A gatehouse step or a
 kills the `serve` process (and the step executing it) before launchd can start
 the replacement, and submitted jobs are keep-alive, so the kickstart repeats in
 a loop. Run the restart from a terminal outside `serve`, or schedule it from a
-process that has left the job's process group.
+process that has left the job's process group. `gatehouse service restart`
+refuses when it detects that it is running inside the job; see
+[Restart](#restart).
 
 Start it again without reinstalling:
 

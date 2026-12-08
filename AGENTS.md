@@ -57,9 +57,9 @@ project policy.
   prompt is a human action.
 - First-run setup is human-only. Never open `/setup`, read or enter
   `passphrase.setup-code` or `passkey.setup-code`, or run the launchd service
-  commands (`gatehouse service install|uninstall|status`) on the user's behalf.
-  The service runs `serve` outside nono; only the human installs, starts, or
-  stops it.
+  commands (`gatehouse service install|uninstall|restart|status`) on the user's
+  behalf. The service runs `serve` outside nono; only the human installs,
+  starts, restarts, or stops it.
 - No browser-driven approvals in either mode unless the human is the one
   authenticating the WebAuthn prompt. If a human is present, hand them the
   localhost URL rather than automating the ceremony.
@@ -96,8 +96,9 @@ command directly.
 - Restarting the gatehouse `serve` process itself is the exception. A
   `launchctl kickstart` step would kill the executor mid-step and leave the
   request indeterminate, and a submitted launchd job can loop. Hand the human the
-  exact one-line restart and the binary path instead. Do not schedule the
-  restart from a step or wrap it in a submitted job.
+  exact one-line restart (`gatehouse service restart`, or
+  `launchctl kickstart -k gui/$(id -u)/gatehouse`) and the binary path instead.
+  Do not schedule the restart from a step or wrap it in a submitted job.
 - After the human restarts the service, verify the running version read-only and
   report it. Only then is the change deployed.
 

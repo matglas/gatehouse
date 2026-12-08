@@ -235,6 +235,10 @@ func mergeEnv(extra map[string]string) []string {
 	for key, value := range extra {
 		merged[key] = value
 	}
+	// Mark step processes so `gatehouse service restart` refuses to kickstart
+	// the job that is executing them, even when serve was not started by
+	// launchd. See service.InsideJob.
+	merged["GATEHOUSE_STEP"] = "1"
 
 	keys := make([]string, 0, len(merged))
 	for key := range merged {
