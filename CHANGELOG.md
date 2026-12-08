@@ -71,6 +71,11 @@ All notable changes to gatehouse are documented here. The format follows
 
 ### Fixed
 
+- The native approval popup is started with a `http://localhost:<port>` origin
+  instead of a bound `127.0.0.1`/`::1` literal, so clicking a card opens a
+  working approval page. Opening `127.0.0.1` sent dangerous approvals to the
+  "open on localhost" interstitial because the passkey is registered for the
+  `localhost` RP ID.
 - The loopback `/config` profile dropdown now lists every profile nono can run
   by reading `nono profile list --json`: built-in profiles such as `default`
   and installed pack profiles were missing because only the user profile

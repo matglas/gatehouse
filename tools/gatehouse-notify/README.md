@@ -58,9 +58,12 @@ The setting is saved as `"notify": true` in `$GATEHOUSE_STATE/config.json`;
 loopback config page. If the binary is missing, the page says so and the save is
 refused; serve also logs a warning on startup.
 
-serve passes `--url <bound loopback origin> --notify-existing`, so requests
+serve passes `--url http://localhost:<port> --notify-existing`, so requests
 already waiting are shown once when the popup starts. It follows the bound
-listener when the port changes.
+listener when the port changes. The localhost origin is deliberate: gatehouse
+registers its passkey for the `localhost` RP ID, so a request opened on
+`127.0.0.1` could not use it. The notifier tries every resolved address, so
+polling still reaches a listener bound to only `127.0.0.1` or only `::1`.
 
 ## Run manually
 

@@ -255,9 +255,12 @@ func serve(args []string) int {
 	return 0
 }
 
-// notifierOrigin picks a loopback listener the managed notifier can poll with
-// an explicit IP literal. Using "localhost" would depend on resolver order when
-// the UI is bound to only one loopback family.
+// notifierOrigin picks the origin the managed notifier polls and opens. It uses
+// "localhost" rather than the bound IP literal because gatehouse registers its
+// passkey for the localhost RP ID: a request opened on 127.0.0.1 gets the "open
+// on localhost" interstitial instead of a working approval page. The notifier's
+// HTTP client tries every resolved address, so a dual-stack resolver does not
+// strand a listener bound to only one loopback family.
 func notifierOrigin(addrs []string) string {
 	for _, addr := range addrs {
 		host, port, err := net.SplitHostPort(addr)
@@ -265,7 +268,7 @@ func notifierOrigin(addrs []string) string {
 			continue
 		}
 		if config.IsLoopback(host) {
-			return "http://" + net.JoinHostPort(host, port)
+			return "http://" + net.JoinHostPort("localhost", port)
 		}
 	}
 	return ""

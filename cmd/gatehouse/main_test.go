@@ -129,13 +129,13 @@ func TestOpenCommandRejectsArguments(t *testing.T) {
 
 // TestJournalVerifyJSONHelper is re-executed as a child process by
 // TestJournalVerifyJSON; it exits immediately in normal test runs.
-func TestNotifierOriginPrefersExplicitLoopback(t *testing.T) {
+func TestNotifierOriginUsesLocalhost(t *testing.T) {
 	cases := []struct {
 		addrs []string
 		want  string
 	}{
-		{[]string{"0.0.0.0:4137", "127.0.0.1:4137"}, "http://127.0.0.1:4137"},
-		{[]string{"[::]:4137", "[::1]:4137"}, "http://[::1]:4137"},
+		{[]string{"0.0.0.0:4137", "127.0.0.1:4137"}, "http://localhost:4137"},
+		{[]string{"[::]:4137", "[::1]:4137"}, "http://localhost:4137"},
 		{[]string{"192.0.2.5:4137"}, ""},
 		{[]string{"127.0.0.1:0"}, ""},
 		{[]string{"127.0.0.1"}, ""},
