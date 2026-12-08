@@ -163,6 +163,11 @@ verified proof in production. There is no plain-click execution path.
   local helper or into the loopback-only proof page. An optional WebAuthn
   passkey can be chosen on the proof page when registered; it may be backed by
   iCloud Keychain and is not the local-only key.
+- **Click to prompt:** the local proof page may start the installed
+  `gatehouse-touch` for a live ceremony. The launcher requires a loopback socket
+  peer, the `localhost` origin, CSRF, and a live binding, uses fixed argv, and
+  never resolves the helper through `PATH`. It can open the prompt but cannot
+  produce a signature without the Keychain key and a biometric match.
 - **Remote:** the human re-enters the shared passphrase for that single
   approval. Touch ID and WebAuthn stay local/loopback. A logged-in session, a
   local Touch ID signature, and a WebAuthn assertion are all insufficient from a

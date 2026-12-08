@@ -153,6 +153,12 @@ page offers every enrolled option with one shared, single-use token; run one
 helper and the first verified proof consumes the token. Touch ID is preferred: a
 passphrase record is subject to offline guessing if the state root is readable.
 
+The production confirm page also offers **Use Touch ID on this Mac**, which posts
+to `/r/:id/touch` and starts the installed helper so the native prompt appears
+without a Terminal copy. It requires the helper next to `gatehouse` (or in
+`GATEHOUSE_HELPER_DIR`) and an active GUI login session; `serve` started only
+over SSH cannot present the prompt, so use the Terminal command instead.
+
 ### Optional WebAuthn passkey fallback
 
 When no passkey exists, `serve` writes a one-time human enrollment code to

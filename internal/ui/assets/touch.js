@@ -83,5 +83,47 @@
     if (polling) setTimeout(poll, 2000);
   }
 
+  // Click-to-prompt Touch ID. The form still posts normally without
+  // JavaScript. With it, keep the page and countdown in place, show a waiting
+  // state while the native sheet is open, and surface a cancel or a locked
+  // Keychain inline instead of navigating away.
+  document.querySelectorAll("form[data-touch-launch]").forEach(function (form) {
+    var btn = form.querySelector("[data-touch-launch-button]");
+    var status = form.querySelector("[data-touch-status]");
+    if (!btn || !status) return;
+    form.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      var label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Waiting for Touch ID…";
+      status.textContent = "";
+      status.classList.remove("warn");
+      try {
+        var res = await fetch(form.action, {
+          method: "POST",
+          // URLSearchParams keeps the body form-encoded; multipart would make
+          // the server need ParseMultipartForm just for this one form.
+          body: new URLSearchParams(new FormData(form)),
+          credentials: "same-origin",
+          headers: { "Accept": "application/json" }
+        });
+        var data = {};
+        try { data = await res.json(); } catch (err) {}
+        if (res.ok && data.ok) {
+          polling = false;
+          window.location = data.redirect || root.getAttribute("data-redirect");
+          return;
+        }
+        status.textContent = data.error || "Touch ID did not complete.";
+        status.classList.add("warn");
+      } catch (err) {
+        status.textContent = "Could not reach gatehouse; use the Terminal command below.";
+        status.classList.add("warn");
+      }
+      btn.disabled = false;
+      btn.textContent = label;
+    });
+  });
+
   setTimeout(poll, 2000);
 })();

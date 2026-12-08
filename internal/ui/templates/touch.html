@@ -24,6 +24,23 @@
     <div class="kv"><dt>proof</dt><dd>single use</dd></div>
   </dl>
 
+  <p class="fine"><a href="/r/{{.Request.ID}}" target="_blank" rel="noopener">Review the frozen runbook</a> before approving. The proof below is bound to its exact bytes.</p>
+
+  {{if .CanLaunchTouch}}
+  <h3>Touch ID on this Mac</h3>
+  <p class="fine">Click to open the macOS Touch ID prompt. The installed helper runs locally, signs the single-use token above, and posts the proof. Nothing is approved without your fingerprint.</p>
+  <form method="post" action="/r/{{.Request.ID}}/touch" data-touch-launch>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="token" value="{{.TouchToken}}">
+    {{if .BackURL}}<input type="hidden" name="back" value="{{.BackURL}}">{{end}}
+    <div class="form-actions">
+      <button class="btn primary" type="submit" data-touch-launch-button>Use Touch ID on this Mac</button>
+    </div>
+    <p class="fine" data-touch-status role="status" aria-live="polite"></p>
+  </form>
+  <noscript><p class="fine">Without scripting this form still waits for Touch ID, then returns to the request.</p></noscript>
+  {{end}}
+
   {{if .HasPassphrase}}
   <h3>Passphrase in this page</h3>
   <p class="fine">Type the shared passphrase here. It is posted over loopback only, never put in a URL, and verified against the local record. One attempt per token: a rejected passphrase consumes it, so start again from the request page if it fails.</p>
@@ -41,15 +58,15 @@
   {{end}}
 
   {{if .PasskeyRegistered}}
-  <h3>Touch ID in this browser</h3>
-  <p class="fine">Uses a WebAuthn passkey. On macOS that passkey may live in iCloud Keychain; it is not the local-only key the helpers use. If iCloud Keychain is unavailable, use the passphrase above or a Terminal helper below.</p>
+  <h3>Passkey in this browser</h3>
+  <p class="fine">Uses a WebAuthn passkey. On macOS that passkey may live in iCloud Keychain; it is not the local-only key the Touch ID helpers use. If iCloud Keychain is unavailable, use the passphrase above or a Terminal helper below.</p>
   <form method="post" action="/r/{{.Request.ID}}/confirm" data-proof-form>
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <input type="hidden" name="verb" value="{{.Verb}}">
     <input type="hidden" name="note" value="{{.Note}}">
     <input type="hidden" name="method" value="webauthn">
     <div class="form-actions">
-      <button class="btn" type="submit" data-proof-approve>Use Touch ID in this browser</button>
+      <button class="btn" type="submit" data-proof-approve>Use a passkey in this browser</button>
     </div>
   </form>
   {{end}}

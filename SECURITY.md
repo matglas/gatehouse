@@ -44,8 +44,9 @@ In scope:
   CSRF, loopback checks, precondition/drift checks, and the boundary that keeps
   the HTTP UI from executing runbooks.
 - Local proofs: Touch ID signature verification, passphrase verification and
-  rate limits, the one-time confirmation ceremony, and WebAuthn registration
-  and assertion handling.
+  rate limits, the one-time confirmation ceremony, WebAuthn registration and
+  assertion handling, and the loopback-only launcher that starts the Touch ID
+  helper for a live confirmation.
 - The Unix socket RPC and loopback HTTP surfaces, including token/session
   scoping, socket and state-file permissions, and escaping of untrusted agent
   text.

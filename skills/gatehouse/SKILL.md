@@ -186,8 +186,9 @@ denial text into the rationale.
   earlier general instruction is not consent to submit.
 - Never approve, deny, or execute a decision; never submit a decision form.
 - Never scrape a CSRF or login token, log in to the remote UI, or reuse a human
-  session cookie. Never run `gatehouse-touch` or `gatehouse-passphrase`, and
-  never set, enter, request, or store a passphrase; it is human-only.
+  session cookie. Never run `gatehouse-touch` or `gatehouse-passphrase`, never
+  POST `/r/:id/touch` to start a Touch ID prompt, and never set, enter, request,
+  or store a passphrase; it is human-only.
 - All execution approvals require the human's Touch ID or passphrase. Remote
   execution additionally requires the human to re-enter the shared passphrase;
   remote login is human-only and is viewing access only.

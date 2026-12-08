@@ -605,6 +605,9 @@ func (s *Server) renderTouchPage(w http.ResponseWriter, r *http.Request, req cor
 	data.TouchToken = cer.Token
 	data.HasTouch = hasTouch
 	data.HasPassphrase = hasPassphrase
+	// The click-to-prompt button needs the installed helper as well as an
+	// enrolled key; the Terminal command stays available either way.
+	data.CanLaunchTouch = hasTouch && s.touchHelperAvailable()
 	data.ProofExpiresAt = cer.ExpiresAt.UnixMilli()
 	data.ProofTotalMs = ceremonyTTL.Milliseconds()
 	if hasTouch {

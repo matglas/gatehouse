@@ -88,8 +88,9 @@ those grants, socket permissions, and exit codes are in
 4. Start the supervisor outside nono (`gatehouse serve`) and open
    <http://localhost:4137> with `gatehouse open`.
 5. File the smoke request: `gatehouse request examples/smoke.yaml`, then approve
-   it in the UI with Touch ID or the shared passphrase. The confirm page shows
-   the matching local helper command.
+   it in the UI with Touch ID or the shared passphrase. The confirm page offers
+   **Use Touch ID on this Mac** (click to open the native prompt) and the
+   matching Terminal helper command.
 6. For remote use, bind a private-network address on the loopback-only
    `http://localhost:<port>/config` page (or start with `HOST=<zerotier-ip>
    gatehouse serve`). Sign in at that address with the shared passphrase, then
@@ -156,8 +157,11 @@ serves a compact mobile inbox under `/m`. See
   nono and are the dangerous mode.
 - **Local proof is local.** Touch ID uses a login-Keychain P-256 key, an explicit
   LocalAuthentication prompt, and no iCloud or Developer certificate;
-  `gatehouse-touch enroll` / `confirm`. The passphrase helper (`set` / `confirm`)
-  stores PBKDF2; a readable state root exposes the verifier to offline guessing.
+  `gatehouse-touch enroll` / `confirm`. The proof page can start that helper for
+  you, but only from a loopback, CSRF-bound confirmation with a live ceremony;
+  the Keychain key and biometric prompt still gate the signature. The passphrase
+  helper (`set` / `confirm`) stores PBKDF2; a readable state root exposes the
+  verifier to offline guessing.
 - **Dev mode is not production.** `serve --dev` (or `GATEHOUSE_DEV=1`) is
   loopback-only, accepts the local-confirm checkbox, and is only for tests with
   temporary state. Never point it at real state or the live service.

@@ -52,7 +52,9 @@ project policy.
   serve. The shared passphrase (the same `passphrase.json` used for execution
   proof and remote login) is human-only: never request it, capture it, pipe it,
   log it, store it, or type it into the remote login or approval form. Only the
-  human runs those helpers and enters that passphrase.
+  human runs those helpers and enters that passphrase. Agents must not POST the
+  click-to-prompt launch endpoint (`/r/:id/touch`) either; starting the Touch ID
+  prompt is a human action.
 - First-run setup is human-only. Never open `/setup`, read or enter
   `passphrase.setup-code` or `passkey.setup-code`, or run the launchd service
   commands (`gatehouse service install|uninstall|status`) on the user's behalf.

@@ -150,7 +150,10 @@ type pageData struct {
 	PassphraseCommand string
 	HasTouch          bool
 	HasPassphrase     bool
-	Refresh           int
+	// CanLaunchTouch offers the click-to-prompt button: macOS, an installed
+	// gatehouse-touch, and an enrolled touch.pub.
+	CanLaunchTouch bool
+	Refresh        int
 	// ProofExpiresAt is the single-use proof deadline in Unix milliseconds,
 	// rendered as a live countdown on the confirmation pages.
 	ProofExpiresAt int64

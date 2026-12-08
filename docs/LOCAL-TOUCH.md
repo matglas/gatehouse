@@ -27,6 +27,41 @@ passphrase is typed into the helper, or, when the human chooses, into the local
 proof page; either way it goes only over loopback, is never put in a URL, and is
 never written to a log.
 
+## Option 0 — click to prompt (loopback only)
+
+When a Touch ID key is enrolled **and** the installed helper exists, the proof
+page offers **Use Touch ID on this Mac**. Clicking it posts to
+`POST /r/:id/touch`; `serve` starts
+`gatehouse-touch confirm --token … --server http://localhost:<port>` with no
+shell, and the native Touch ID prompt appears. The helper fetches the context,
+signs the exact payload, and posts the proof exactly as the Terminal command
+does. The Terminal command stays visible as the fallback.
+
+The launch endpoint is deliberately narrow:
+
+- `POST`, a per-server CSRF token, a loopback socket peer, and the
+  browser-visible `localhost` origin (`proofOriginAllowed`). A remote or mesh
+  origin is refused before the token is examined.
+- A live ceremony bound to this request; the request must still be open and the
+  runbook/invocation binding must validate.
+- Fixed argv and the resolved installed helper path. The page cannot choose
+  `--server`, `--state`, or any other argument, and `serve` never resolves the
+  helper through `PATH` for this path.
+- One prompt per token (a second click returns 409), six launches per five
+  minutes per source IP, and a deadline at the ceremony expiry.
+
+The endpoint starts the helper but cannot sign for it: the Keychain ACL and the
+biometric prompt remain the proof. A same-user process could already run the
+helper directly, so this adds convenience, not capability. `serve` needs an
+active GUI login session (the launchd service uses
+`LimitLoadToSessionType=Aqua`); an SSH-only `serve` cannot show the prompt, the
+page reports the helper error, and the Terminal command remains available.
+
+Cancelling the prompt, a locked login Keychain, or a missing helper does not
+consume the ceremony unless the helper actually posted a proof. With JavaScript
+the page shows the error inline; without it the form still waits for Touch ID
+and redirects to the request on success, or back with a flash on failure.
+
 ## Option 1 — Touch ID
 
 ### Keychain
@@ -192,23 +227,29 @@ Production execution `POST /r/:id/confirm`:
 - If `touch.pub` is valid **or** a valid `passphrase.json` exists, create one
   single-use ceremony and render a server-rendered “Confirm locally” page with the
   request summary/verb/mode/hashes/note/expiry and every available option:
+  - **Use Touch ID on this Mac** (when a touch key and the installed helper
+    exist): posts to `/r/:id/touch`, which starts the local helper and shows the
+    native Touch ID prompt. See Option 0 above for the launch gates. It keeps
+    the proof page open while the prompt is shown and reports a cancel or a
+    locked Keychain inline.
   - **Passphrase in the page** (when enrolled): a password field that posts to
     `/r/:id/passphrase` over loopback. It uses the same CSRF, rate limit
     (5 attempts / 5 minutes) and single-use token as the remote form. The page
     works without JavaScript.
-  - **Touch ID in this browser** (only when a WebAuthn passkey is registered):
+  - **Passkey in this browser** (only when a WebAuthn passkey is registered):
     forces the existing WebAuthn confirm page. This is a passkey, which may be
-    backed by iCloud Keychain; it is not the local-only Keychain key. Label it
-    accordingly.
+    backed by iCloud Keychain; it is not the local-only Keychain key the
+    helpers use.
   - **Local helpers in Terminal**:
     `gatehouse-touch confirm --token <token> --server <origin>` and
     `gatehouse-passphrase confirm --token <token> --server <origin>`, each with a
     Copy button. Both commands carry the same token; the first proof to complete
     consumes it. Include `--server http://localhost:<actual-port>` when the port
     is not 4137.
-  - A small same-origin script (`/touch.js`) adds Copy and polls the confirm URL
-    without reloading, so a half-typed passphrase is not cleared. Without
-    JavaScript the form still works and the page simply does not auto-update.
+  - A small same-origin script (`/touch.js`) adds Copy, drives the click-to-
+    prompt button, and polls the confirm URL without reloading, so a half-typed
+    passphrase is not cleared. Without JavaScript the forms still work and the
+    page simply does not auto-update.
 - If neither helper is enrolled but a WebAuthn passkey exists, or the human
   explicitly chose browser Touch ID, use the WebAuthn confirm page.
 - If none of the three exists: render setup instructions for

@@ -133,9 +133,9 @@ func TestProofBrowserTouchIDOption(t *testing.T) {
 	_, detail, _ := ts.get(t, "/r/"+created.ID)
 	csrf := csrfFrom(t, detail)
 	_, page := startTouchConfirm(t, ts, created.ID, csrf)
-	if !strings.Contains(page, "Touch ID in this browser") ||
+	if !strings.Contains(page, "Passkey in this browser") ||
 		!strings.Contains(page, `value="webauthn"`) {
-		t.Fatalf("proof page missing the browser Touch ID option:\n%s", page)
+		t.Fatalf("proof page missing the browser passkey option:\n%s", page)
 	}
 
 	res, body := ts.postFormHost(t, "/r/"+created.ID+"/confirm", ts.host, url.Values{
@@ -158,8 +158,8 @@ func TestProofBrowserTouchIDHidden(t *testing.T) {
 	_, detail, _ := ts.get(t, "/r/"+created.ID)
 	csrf := csrfFrom(t, detail)
 	_, page := startTouchConfirm(t, ts, created.ID, csrf)
-	if strings.Contains(page, "Touch ID in this browser") {
-		t.Fatalf("proof page offered browser Touch ID without a passkey:\n%s", page)
+	if strings.Contains(page, "Passkey in this browser") {
+		t.Fatalf("proof page offered the browser passkey without a passkey:\n%s", page)
 	}
 
 	res, _ := ts.postFormHost(t, "/r/"+created.ID+"/confirm", ts.host, url.Values{

@@ -48,6 +48,11 @@ All notable changes to gatehouse are documented here. The format follows
 - The local proof pages show a live five-minute countdown with a ring, rail, and
   digits. It turns amber and then red, and disables the approval controls when
   the single-use token expires.
+- Click-to-prompt Touch ID on the local proof page. A loopback-only,
+  CSRF-gated `POST /r/<id>/touch` starts the installed `gatehouse-touch` for the
+  live ceremony, so the native prompt appears without copying a Terminal
+  command. The launcher uses fixed argv, one prompt per token, and a launch rate
+  limit; the Terminal helper and browser passkey remain.
 
 ### Changed
 

@@ -151,6 +151,14 @@ type Server struct {
 	touchRateMu sync.Mutex
 	touchRate   map[string][]time.Time
 
+	// Click-to-prompt Touch ID. launchTouch is injectable so tests never open
+	// a real biometric prompt; nil means exec the installed helper.
+	touchLaunchMu     sync.Mutex
+	touchLaunches     map[string]bool
+	touchLaunchRateMu sync.Mutex
+	touchLaunchRate   map[string][]time.Time
+	launchTouch       func(ctx context.Context, path string, args ...string) (string, error)
+
 	passphraseRateMu sync.Mutex
 	passphraseRate   map[string][]time.Time
 
@@ -866,6 +874,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if id, ok := strings.CutSuffix(rest, "/passphrase"); ok && id != "" && !strings.Contains(id, "/") {
 				s.handleExecutionPassphrase(w, r, id)
+				return
+			}
+			if id, ok := strings.CutSuffix(rest, "/touch"); ok && id != "" && !strings.Contains(id, "/") {
+				s.handleTouchLaunch(w, r, id)
 				return
 			}
 			// The old endpoint is kept as an alias, but it runs the exact same
