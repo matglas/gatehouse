@@ -6,17 +6,19 @@
 # Step 1 builds and installs the binaries from $HOME/Projects/gatehouse.
 # Step 2 restarts the launchd job after the request has been recorded. It forks,
 # calls setsid() so it has left serve's process group, closes the executor's
-# pipes, waits five seconds, then runs launchctl kickstart. Without the detach,
-# the kickstart would kill the executor mid-step.
+# pipes, waits five seconds, then runs `gatehouse service restart`. Without the
+# detach, the restart would kill the executor mid-step.
 gatehouse: 1
 summary: Build and install gatehouse, then restart its launchd service
 rationale: >-
   The install writes the gatehouse binaries outside the sandbox into the user's
   bin directory, and restarting the launchd job is a host-only operation. The
   restart step forks and calls setsid(), so it has left serve's process group
-  before launchctl kickstart replaces the service; closing the pipes and waiting
-  five seconds lets the executor record this request first. The runbook uses
-  $HOME and Python 3, so it stays portable across checkouts.
+  before `gatehouse service restart` replaces the service; closing the pipes and
+  waiting five seconds lets the executor record this request first. The step
+  passes --force because it starts inside the job, but the detached child is
+  disposable. The runbook uses $HOME and Python 3, so it stays portable across
+  checkouts.
 mode: host
 ttl: 15m
 steps:
@@ -46,8 +48,9 @@ steps:
             os.dup2(null, 1)
             os.dup2(null, 2)
             time.sleep(5)
-            os.execv("/bin/launchctl", [
-                "launchctl", "kickstart", "-k", "gui/%d/gatehouse" % os.getuid(),
+            gatehouse = os.path.join(os.environ["HOME"], ".local", "bin", "gatehouse")
+            os.execv(gatehouse, [
+                "gatehouse", "service", "restart", "--force",
             ])
         os._exit(0)
     timeout: 30s
