@@ -23,75 +23,95 @@
     {{if .Note}}<div class="kv"><dt>note</dt><dd>{{.Note}}</dd></div>{{end}}
     <div class="kv"><dt>proof</dt><dd>single use</dd></div>
   </dl>
-
   <p class="fine"><a href="/r/{{.Request.ID}}" target="_blank" rel="noopener">Review the frozen runbook</a> before approving. The proof below is bound to its exact bytes.</p>
+</div>
 
+<div class="proof-grid-head">
+  <h2>Pick one proof</h2>
+  <span>any one approves · single use</span>
+</div>
+
+<div class="proof-grid">
   {{if .CanLaunchTouch}}
-  <h3>Touch ID on this Mac</h3>
-  <p class="fine">Click to open the macOS Touch ID prompt. The installed helper runs locally, signs the single-use token above, and posts the proof. Nothing is approved without your fingerprint.</p>
-  <form method="post" action="/r/{{.Request.ID}}/touch" data-touch-launch>
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <input type="hidden" name="token" value="{{.TouchToken}}">
-    {{if .BackURL}}<input type="hidden" name="back" value="{{.BackURL}}">{{end}}
-    <div class="form-actions">
-      <button class="btn primary" type="submit" data-touch-launch-button>Use Touch ID on this Mac</button>
-    </div>
-    <p class="fine" data-touch-status role="status" aria-live="polite"></p>
-  </form>
-  <noscript><p class="fine">Without scripting this form still waits for Touch ID, then returns to the request.</p></noscript>
+  <section class="proof-option touch">
+    <div class="proof-option-top"><span class="proof-kind">this Mac</span><span class="proof-badge">fastest</span></div>
+    <h3>Touch ID</h3>
+    <p class="proof-copy">Open the macOS Touch ID prompt. The installed helper signs this single-use token locally; nothing is approved without your fingerprint, and the key stays on this Mac.</p>
+    <form method="post" action="/r/{{.Request.ID}}/touch" data-touch-launch>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="token" value="{{.TouchToken}}">
+      {{if .BackURL}}<input type="hidden" name="back" value="{{.BackURL}}">{{end}}
+      <div class="form-actions">
+        <button class="btn primary" type="submit" data-touch-launch-button>Use Touch ID on this Mac</button>
+      </div>
+      <p class="fine" data-touch-status role="status" aria-live="polite"></p>
+    </form>
+    <noscript><p class="fine">Without scripting this form still waits for Touch ID, then returns to the request.</p></noscript>
+  </section>
   {{end}}
 
   {{if .HasPassphrase}}
-  <h3>Passphrase in this page</h3>
-  <p class="fine">Type the shared passphrase here. It is posted over loopback only, never put in a URL, and verified against the local record. One attempt per token: a rejected passphrase consumes it, so start again from the request page if it fails.</p>
-  <form method="post" action="/r/{{.Request.ID}}/passphrase" data-proof-form>
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <input type="hidden" name="token" value="{{.TouchToken}}">
-    {{if .BackURL}}<input type="hidden" name="back" value="{{.BackURL}}">{{end}}
-    <label class="field"><span>Shared passphrase</span>
-      <input type="password" name="passphrase" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
-    </label>
-    <div class="form-actions">
-      <button class="btn primary" type="submit" data-proof-approve>Approve with passphrase</button>
-    </div>
-  </form>
+  <section class="proof-option passphrase">
+    <div class="proof-option-top"><span class="proof-kind">this page</span></div>
+    <h3>Shared passphrase</h3>
+    <p class="proof-copy">Type it here; it is posted over loopback only and checked against the local record. One attempt per token, so a wrong entry consumes it.</p>
+    <form method="post" action="/r/{{.Request.ID}}/passphrase" data-proof-form>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="token" value="{{.TouchToken}}">
+      {{if .BackURL}}<input type="hidden" name="back" value="{{.BackURL}}">{{end}}
+      <label class="field"><span>Shared passphrase</span>
+        <input type="password" name="passphrase" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <div class="form-actions">
+        <button class="btn primary" type="submit" data-proof-approve>Approve with passphrase</button>
+      </div>
+    </form>
+  </section>
   {{end}}
 
   {{if .PasskeyRegistered}}
-  <h3>Passkey in this browser</h3>
-  <p class="fine">Uses a WebAuthn passkey. On macOS that passkey may live in iCloud Keychain; it is not the local-only key the Touch ID helpers use. If iCloud Keychain is unavailable, use the passphrase above or a Terminal helper below.</p>
-  <form method="post" action="/r/{{.Request.ID}}/confirm" data-proof-form>
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <input type="hidden" name="verb" value="{{.Verb}}">
-    <input type="hidden" name="note" value="{{.Note}}">
-    <input type="hidden" name="method" value="webauthn">
-    <div class="form-actions">
-      <button class="btn" type="submit" data-proof-approve>Use a passkey in this browser</button>
-    </div>
-  </form>
+  <section class="proof-option passkey">
+    <div class="proof-option-top"><span class="proof-kind">this browser</span></div>
+    <h3>Passkey</h3>
+    <p class="proof-copy">Use a WebAuthn passkey. On macOS it may live in iCloud Keychain; it is not the local-only key the Touch ID helpers use.</p>
+    <form method="post" action="/r/{{.Request.ID}}/confirm" data-proof-form>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="verb" value="{{.Verb}}">
+      <input type="hidden" name="note" value="{{.Note}}">
+      <input type="hidden" name="method" value="webauthn">
+      <div class="form-actions">
+        <button class="btn" type="submit" data-proof-approve>Use a passkey in this browser</button>
+      </div>
+    </form>
+  </section>
   {{end}}
 
-  <h3>Local helpers in Terminal</h3>
-  <p class="fine">Run one of these in Terminal on this Mac. The helper shows the same context and asks for its local proof before it posts anything.</p>
-
   {{if .HasTouch}}
-  <p class="fine"><b>Option — Touch ID.</b> Prompts for Touch ID and signs with the non-synchronized key in your login Keychain. Nothing is sent to iCloud.</p>
-  <div class="cmd">
-    <pre class="command" id="cmd-touch"><code>{{.TouchCommand}}</code></pre>
-    <button class="copy" type="button" data-copy="cmd-touch">Copy</button>
-  </div>
+  <section class="proof-option terminal">
+    <div class="proof-option-top"><span class="proof-kind">Terminal</span></div>
+    <h3>Touch ID helper</h3>
+    <p class="proof-copy">Run this on this Mac. It prompts for Touch ID and signs with the non-synchronized key in your login Keychain. Nothing is sent to iCloud.</p>
+    <div class="cmd">
+      <pre class="command" id="cmd-touch"><code>{{.TouchCommand}}</code></pre>
+      <button class="copy" type="button" data-copy="cmd-touch">Copy</button>
+    </div>
+  </section>
   {{end}}
 
   {{if .HasPassphrase}}
-  <p class="fine"><b>Option — passphrase helper.</b> Prompts for your local passphrase with echo disabled and verifies it against the local record. Use this when typing it above is not available.</p>
-  <div class="cmd">
-    <pre class="command" id="cmd-passphrase"><code>{{.PassphraseCommand}}</code></pre>
-    <button class="copy" type="button" data-copy="cmd-passphrase">Copy</button>
-  </div>
+  <section class="proof-option terminal">
+    <div class="proof-option-top"><span class="proof-kind">Terminal</span></div>
+    <h3>Passphrase helper</h3>
+    <p class="proof-copy">Run this on this Mac. It prompts with echo disabled and verifies against the local record. Use it when typing above is not available.</p>
+    <div class="cmd">
+      <pre class="command" id="cmd-passphrase"><code>{{.PassphraseCommand}}</code></pre>
+      <button class="copy" type="button" data-copy="cmd-passphrase">Copy</button>
+    </div>
+  </section>
   {{end}}
-
-  <p class="fine" id="gatehouse-poll">This page updates automatically once a proof is posted. It moves to <a href="{{if .BackURL}}{{.BackURL}}{{else}}/r/{{.Request.ID}}{{end}}">the request</a> then. Nothing runs until a proof lands.</p>
 </div>
+
+<p class="fine" id="gatehouse-poll">This page updates automatically once a proof is posted. It moves to <a href="{{if .BackURL}}{{.BackURL}}{{else}}/r/{{.Request.ID}}{{end}}">the request</a> then. Nothing runs until a proof lands.</p>
 <script src="/countdown.js" defer></script>
 <script src="/touch.js" defer></script>
 {{template "foot" .}}{{end}}

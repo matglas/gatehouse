@@ -71,8 +71,8 @@
 </div>{{end}}
 
 {{define "proof_timer"}}{{if .ProofExpiresAt}}<div class="proof-timer" id="gh-countdown" data-expires="{{.ProofExpiresAt}}" data-total="{{.ProofTotalMs}}" role="timer" aria-live="off" aria-label="proof expiry countdown">
-  <div class="pt-ring" id="gh-countdown-ring">
-    <div class="pt-inner"><b id="gh-countdown-digits">5:00</b><span>left</span></div>
+  <div class="pt-clock" aria-hidden="true">
+    <b id="gh-countdown-digits">5:00</b>
   </div>
   <div class="pt-copy">
     <span class="pt-title">proof expires</span>

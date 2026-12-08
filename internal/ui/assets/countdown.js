@@ -6,7 +6,6 @@
   var expires = Number(timer.getAttribute("data-expires"));
   if (!isFinite(expires) || expires <= 0) return;
 
-  var ring = document.getElementById("gh-countdown-ring");
   var digits = document.getElementById("gh-countdown-digits");
   var note = document.getElementById("gh-countdown-note");
   var rail = document.getElementById("gh-countdown-rail");
@@ -41,7 +40,6 @@
     timer.classList.add("expired");
     timer.style.setProperty("--tone", "#ef5a63");
     timer.setAttribute("aria-label", "proof expired");
-    if (ring) ring.style.setProperty("--pct", "0");
     if (rail) rail.style.width = "0%";
     if (digits) digits.textContent = "0:00";
     if (note) note.textContent = "proof expired · start again from the request page";
@@ -63,7 +61,6 @@
     var pct = clamp((remaining / total) * 100, 0, 100);
     var text = format(remaining);
     timer.style.setProperty("--tone", tone(remaining));
-    if (ring) ring.style.setProperty("--pct", pct.toFixed(2));
     if (digits) digits.textContent = text;
     if (rail) rail.style.width = pct.toFixed(2) + "%";
     if (note) note.textContent = "single use · " + text + " left";

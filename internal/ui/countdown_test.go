@@ -23,7 +23,7 @@ func TestTouchPageRendersProofCountdown(t *testing.T) {
 
 	for _, want := range []string{
 		`id="gh-countdown"`,
-		`id="gh-countdown-ring"`,
+		`class="pt-clock"`,
 		`id="gh-countdown-digits">5:00<`,
 		`id="gh-countdown-note"`,
 		`id="gh-countdown-rail"`,
