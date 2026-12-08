@@ -23,6 +23,7 @@ import (
 	"github.com/matglas/gatehouse/internal/config"
 	"github.com/matglas/gatehouse/internal/core"
 	"github.com/matglas/gatehouse/internal/executor"
+	"github.com/matglas/gatehouse/internal/notifier"
 	"github.com/matglas/gatehouse/internal/openui"
 	"github.com/matglas/gatehouse/internal/seed"
 	"github.com/matglas/gatehouse/internal/service"
@@ -39,7 +40,8 @@ const usage = `gatehouse — ask a human, once
       Start the UI (HTTP + Unix socket) and the executor in one process.
       The listening address and default nono profile come from
       $GATEHOUSE_STATE/config.json, then HOST/PORT/GATEHOUSE_PROFILE; HOST may
-      be a comma-separated list. Change them on the loopback-only /config page.
+      be a comma-separated list. Change them, and the optional native approval
+      popup, on the loopback-only /config page.
       --dev (or GATEHOUSE_DEV=1) permits the local-confirm checkbox instead of
       WebAuthn proof for dangerous approvals and refuses a non-loopback HOST.
       Only use it with temp state; never for production approvals.
@@ -170,16 +172,33 @@ func serve(args []string) int {
 		logf("WARNING: DEV MODE — human-presence proof is disabled; dangerous approvals accept a checkbox")
 	}
 
-	uiServer := ui.New(store, ui.Config{
+	var uiServer *ui.Server
+	notifierComp := notifier.New(notifier.Config{
+		URL: func() string {
+			if uiServer == nil {
+				return ""
+			}
+			return notifierOrigin(uiServer.Addrs())
+		},
+		Logf: logf,
+	})
+	uiServer = ui.New(store, ui.Config{
 		Hosts:      settings.Hosts,
 		Port:       port,
 		User:       user,
 		SocketPath: core.Socket,
 		Dev:        dev,
+		Notifier:   notifierComp,
 	})
 	exec := executor.New(store, executor.Config{Interval: interval, Logf: logf})
 
-	sup := supervisor.New(uiServer, exec)
+	if settings.Notify {
+		if err := notifierComp.SetEnabled(true); err != nil {
+			logf("WARNING: notifier: %v", err)
+		}
+	}
+
+	sup := supervisor.New(uiServer, exec, notifierComp)
 	sup.Logf = logf
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -215,6 +234,9 @@ func serve(args []string) int {
 	}
 	fmt.Fprintf(os.Stdout, "socket → %s\n", uiServer.SocketPath())
 	fmt.Fprintln(os.Stdout, "executor → running (single supervised process)")
+	if settings.Notify {
+		fmt.Fprintf(os.Stdout, "notifier → %s\n", notifierComp.Detail())
+	}
 	if dev {
 		fmt.Fprintln(os.Stdout, "DEV MODE — human-presence proof disabled; temp state and loopback only")
 	} else {
@@ -230,6 +252,22 @@ func serve(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// notifierOrigin picks a loopback listener the managed notifier can poll with
+// an explicit IP literal. Using "localhost" would depend on resolver order when
+// the UI is bound to only one loopback family.
+func notifierOrigin(addrs []string) string {
+	for _, addr := range addrs {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || host == "" || port == "" || port == "0" {
+			continue
+		}
+		if config.IsLoopback(host) {
+			return "http://" + net.JoinHostPort(host, port)
+		}
+	}
+	return ""
 }
 
 // openFirstRunSetup opens /setup asynchronously when no valid shared passphrase

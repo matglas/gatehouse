@@ -8,6 +8,14 @@ All notable changes to gatehouse are documented here. The format follows
 
 ### Added
 
+- Optional native approval popup built with [Rune](https://github.com/anomalyco/rune)
+  in `tools/gatehouse-notify/`, plus the read-only `GET /inbox/notify` JSON
+  snapshot it polls. `make notify` builds it into `bin/gatehouse-notify`; the
+  loopback-only `/config` page can start it as a supervised child of `serve`
+  (`"notify": true` in `config.json`, `GATEHOUSE_NOTIFY=1` as the environment
+  fallback). The card is centered, always on top, and opens the request when
+  clicked; it never approves or executes anything. See
+  [tools/gatehouse-notify](tools/gatehouse-notify/).
 - `gatehouse wait <id> --output` and `gatehouse request --wait --output`: after
   the request is terminal, wait up to 60 seconds for the human to approve agent
   retrieval of step output. The detail page shows a countdown bar on each

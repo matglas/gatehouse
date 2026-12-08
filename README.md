@@ -63,8 +63,11 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 `make build` is Go-only. `make helpers` builds `gatehouse-touch` (macOS; Swift
-and ad-hoc codesign) and `gatehouse-passphrase` (plain Go). The Go binaries can
-also be installed with `go install`; that does not build the Touch ID helper:
+and ad-hoc codesign) and `gatehouse-passphrase` (plain Go). The optional native
+popup is separate: `make notify` builds it into `bin/gatehouse-notify`, and
+`make install` installs it when that file exists. The Go binaries can also be
+installed with `go install`; that does not build the Touch ID helper or the
+popup:
 
 ```sh
 go install github.com/matglas/gatehouse/cmd/gatehouse@latest
@@ -202,6 +205,13 @@ GATEHOUSE_STATE=$(mktemp -d) PORT=0 ./bin/gatehouse serve --dev
 Never test approvals against a production serve, real state, or port 4137. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
+Optional: `make notify` builds a native Rune popup into `bin/gatehouse-notify`,
+and the loopback `/config` page can start it as a supervised child of `serve`.
+It raises a centered card when a request starts waiting. See
+[tools/gatehouse-notify](tools/gatehouse-notify/). It is a read-only client and
+is not part of `make build` or `make test`; `make install` installs it when it
+has been built.
+
 ## Docs
 
 | Document | Contents |
@@ -216,6 +226,7 @@ Never test approvals against a production serve, real state, or port 4137. See
 | [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md) | Trust boundaries, proofs, threat model, and what the audit journal means |
 | [docs/PRD.md](docs/PRD.md) | Requirements, data model, state machine, threats |
 | [docs/architecture.svg](docs/architecture.svg) | One-process architecture and data flow |
+| [tools/gatehouse-notify/](tools/gatehouse-notify/) | Optional native Rune popup for new approvals |
 | [skills/README.md](skills/README.md) | Installable agent skill for requesting elevation |
 | [SECURITY.md](SECURITY.md) | Supported versions and private vulnerability reporting |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Local development, tests, DCO, dev-serve policy |

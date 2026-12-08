@@ -167,6 +167,41 @@ func TestResolveRejectsBadEnvPort(t *testing.T) {
 	}
 }
 
+func TestResolveNotify(t *testing.T) {
+	root := t.TempDir()
+	s, _, err := Resolve(root, Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Notify || s.NotifySource != SourceDefault {
+		t.Fatalf("default notify = %t (%s)", s.Notify, s.NotifySource)
+	}
+
+	s, _, err = Resolve(root, Env{Notify: "yes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Notify || s.NotifySource != SourceEnv {
+		t.Fatalf("env notify = %t (%s)", s.Notify, s.NotifySource)
+	}
+
+	off := false
+	if err := Write(root, File{Notify: &off}); err != nil {
+		t.Fatal(err)
+	}
+	s, _, err = Resolve(root, Env{Notify: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Notify || s.NotifySource != SourceConfig {
+		t.Fatalf("config notify = %t (%s), want explicit off", s.Notify, s.NotifySource)
+	}
+
+	if _, _, err := Resolve(t.TempDir(), Env{Notify: "maybe"}); err == nil || !strings.Contains(err.Error(), "GATEHOUSE_NOTIFY") {
+		t.Fatalf("invalid env notify err = %v", err)
+	}
+}
+
 func TestReadRejectsInvalidFile(t *testing.T) {
 	cases := map[string]string{
 		"malformed":    "{",

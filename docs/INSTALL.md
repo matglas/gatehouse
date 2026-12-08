@@ -103,6 +103,23 @@ browser. To start `serve` automatically at login on macOS, install the
 LaunchAgent with `gatehouse service install` (run outside nono); see
 [SERVICE.md](SERVICE.md).
 
+### Optional native popup
+
+`make notify` builds `tools/gatehouse-notify` and copies it to
+`bin/gatehouse-notify`. Then open the loopback `/config` page and tick **Native
+approval popup**: serve supervises it as a child, restarts it if it exits, stops
+it on shutdown, and follows a runtime address change. Running serve outside nono
+(the normal deployment) also lets clicking a card hand the request URL to your
+browser. The popup only reads `GET /inbox/notify` and cannot approve or execute
+anything.
+
+The setting is saved as `"notify": true` in `$GATEHOUSE_STATE/config.json`;
+`GATEHOUSE_NOTIFY=1` is the environment fallback. If `gatehouse-notify` is not
+next to `gatehouse` or on `PATH`, the config page refuses to enable it and says
+how to build it. It needs a Rust toolchain and is not part of `make build` or
+`make test`; `make install` installs it only when `bin/gatehouse-notify` already
+exists. See [tools/gatehouse-notify](../tools/gatehouse-notify/README.md).
+
 `serve` creates the state directories with mode `0700`, removes a stale socket,
 listens on the Unix socket, chmods it to `0600`, binds HTTP, and starts the
 executor goroutine. If `HOST` is a non-loopback address, it also binds
@@ -272,10 +289,11 @@ never reads state files — only the socket.
 
 Effective values come from `$GATEHOUSE_STATE/config.json` first, then the
 environment, then the built-in default. The loopback-only `/config` page writes
-that file for `HOST`, `PORT`, and `GATEHOUSE_PROFILE`; see
-[Configuration page](#configuration-page). The precedence is deliberate: a
-launchd job always sets its plist environment, and an environment-wins order
-would undo every change made from the page on the next restart.
+that file for `HOST`, `PORT`, `GATEHOUSE_PROFILE`, and the native notifier
+setting; see [Configuration page](#configuration-page). The precedence is
+deliberate: a launchd job always sets its plist environment, and an
+environment-wins order would undo every change made from the page on the next
+restart.
 
 | Variable | Default | Used by | Purpose |
 |---|---|---|---|
@@ -286,6 +304,8 @@ would undo every change made from the page on the next restart.
 | `HOST` | `127.0.0.1` | serve | HTTP bind address or a comma/space-separated list of addresses. Every address uses `PORT`. A non-loopback-only list also opens a loopback listener on the same port. List a wildcard alone. |
 | `GATEHOUSE_USER` | `$USER` | serve | Approval actor label written to decisions and the journal. The local proof (or passkey) is the authentication boundary; the label is not separately authenticated. |
 | `GATEHOUSE_DEV` | — | serve | `1`/`true`/`yes`/`on` enables dev mode (same as `serve --dev`). Refuses non-loopback `HOST`; disables the proof requirement for execution approvals and relaxes the journal retention floor for tests. |
+| `GATEHOUSE_NOTIFY` | off | serve | `1`/`true`/`yes`/`on` starts the optional native approval popup as a supervised child. The loopback `/config` toggle wins over this fallback. |
+| `GATEHOUSE_NOTIFY_BIN` | next to `gatehouse`, then `PATH` | serve | Explicit `gatehouse-notify` path. |
 | `GATEHOUSE_JOURNAL_CHECKPOINT_EVERY` | `1000` | serve, journal | Entries per Merkle checkpoint run. |
 | `GATEHOUSE_JOURNAL_FOLD_AFTER` | `48h` | serve, journal | Retention floor before a checkpointed run may be dropped. Values below 48h are clamped up outside dev mode. |
 | `GATEHOUSE_POLL_MS` | `1000` | serve | Executor idle poll interval. |
@@ -299,8 +319,9 @@ would undo every change made from the page on the next restart.
 ## Configuration page
 
 `http://localhost:<port>/config` is the supported way to change the listening
-address and the default nono profile without editing the environment or
-reinstalling the service. It is served by the same supervisor process.
+address, the default nono profile, and the optional native popup without
+editing the environment or reinstalling the service. It is served by the same
+supervisor process.
 
 - **Loopback only.** A non-loopback peer is refused with `403`, even with a
   valid remote session. The nav link is hidden for remote requests.
@@ -317,6 +338,10 @@ reinstalling the service. It is served by the same supervisor process.
   new requests immediately. Requests already filed keep the profile they were
   frozen and approved with; changing the default never invalidates a pending
   approval.
+- **Native popup is a child.** Ticking the popup starts `gatehouse-notify`
+  under the supervisor; unticking stops it. It only reads the inbox and opens
+  request pages. If the binary is not installed, the page refuses the change and
+  says how to build it.
 - **Restart is handled by the supervisor.** When host or port changes, the new
   listener is bound before the old one is torn down when possible, then the UI
   component hands back to the supervisor, which restarts only the UI. The
@@ -335,7 +360,7 @@ Default root: `~/.local/state/gatehouse` (owner-only directories).
 
 ```
 ui.sock                         Unix socket, mode 0600
-config.json                     saved host, port, and default nono profile, mode 0600
+config.json                     saved host, port, default profile, and native popup setting, mode 0600
 requests/GH-####.json           normalized request record
 runbooks/<sha256>.txt           frozen raw runbook bytes, written once
 status/GH-####.json             state, step results, lease, drift, decision summary

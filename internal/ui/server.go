@@ -49,6 +49,19 @@ type Config struct {
 	// dangerous approvals. It is only settable through `serve --dev` /
 	// GATEHOUSE_DEV=1, which also refuses a non-loopback HOST.
 	Dev bool
+	// Notifier controls the optional native approval popup. Nil means the
+	// integration is unavailable (for example in a UI-only test).
+	Notifier Notifier
+}
+
+// Notifier is the optional native approval popup controller. The UI only shows
+// and toggles it; the process itself is supervised beside the UI.
+type Notifier interface {
+	Available() bool
+	Enabled() bool
+	Running() bool
+	Detail() string
+	SetEnabled(bool) error
 }
 
 // runState holds the per-run lifecycle. A Server keeps a fresh runState ready
@@ -778,6 +791,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if path == "/inbox/version" {
 		s.handleInboxVersion(w, r)
+		return
+	}
+	if path == "/inbox/notify" {
+		s.handleInboxNotify(w, r)
 		return
 	}
 

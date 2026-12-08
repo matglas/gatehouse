@@ -4,7 +4,7 @@
 <section class="page-head">
   <div>
     <h1>Configuration</h1>
-    <p class="sub">Listening address and default nono profile · loopback only · changes survive a restart</p>
+    <p class="sub">Listening address, default nono profile, and the native approval popup · loopback only · changes survive a restart</p>
   </div>
   <div class="head-note">bound <span class="mono">{{.ConfigBoundAddr}}</span></div>
 </section>
@@ -54,6 +54,12 @@
     </div>
     <p class="fine">Comma- or space-separate IP literals and <span class="mono">localhost</span>; list one wildcard (<span class="mono">0.0.0.0</span> or <span class="mono">::</span>) alone. Every address uses the same port. A non-loopback-only list also gets <span class="mono">127.0.0.1</span> on that port so this page stays reachable. Port 0 is refused because an ephemeral port cannot be reopened. {{if .ConfigDev}}Dev mode refuses a non-loopback host.{{end}}</p>
 
+    <label class="confirm">
+      <input type="checkbox" name="notify" value="1"{{if .ConfigNotify}} checked{{end}}>
+      <span><strong>Native approval popup.</strong> Show a centered card when a request starts waiting. serve supervises it as a child, so it can open the request in your browser. It is read-only and cannot approve or execute anything.</span>
+    </label>
+    <p class="fine">{{.ConfigNotifyDetail}}{{if not .ConfigNotifyAvailable}} · build it with <span class="mono">make notify</span> or install <span class="mono">gatehouse-notify</span> next to <span class="mono">gatehouse</span>{{end}}</p>
+
     {{if .ConfigPassphrase}}
     <label class="field"><span>Shared passphrase · only to change the address</span>
       <input type="password" name="passphrase" autocomplete="current-password" spellcheck="false">
@@ -74,6 +80,7 @@
   <h3>What a save does</h3>
   <ul class="prose">
     <li><strong>Profile only</strong> — new requests use the new default. Requests already filed keep the profile and invocation they were approved with.</li>
+    <li><strong>Native popup</strong> — starts or stops the supervised <span class="mono">gatehouse-notify</span> child immediately. It only reads the inbox and opens request pages; it cannot approve or execute anything.</li>
     <li><strong>Host or port</strong> — the new listener is bound first when possible, then the supervisor restarts only the UI. The executor keeps running. If the saved address cannot bind, the previous address keeps serving and this page says so.</li>
     <li><strong>Recorded</strong> — every accepted change is appended to the journal as <span class="mono">config.change</span>, with the old and new values.</li>
   </ul>

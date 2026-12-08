@@ -26,6 +26,10 @@ const configTestPassphrase = "correct horse battery staple"
 // directory so the strict profile dropdown never depends on the developer's
 // real ~/.config/nono/profiles.
 func newConfigServer(t *testing.T) (*testServer, string) {
+	return newConfigServerWithNotifier(t, nil)
+}
+
+func newConfigServerWithNotifier(t *testing.T, n Notifier) (*testServer, string) {
 	t.Helper()
 	profiles := t.TempDir()
 	for _, name := range []string{"test.json", "work.yaml"} {
@@ -33,8 +37,37 @@ func newConfigServer(t *testing.T) (*testServer, string) {
 			t.Fatal(err)
 		}
 	}
-	ts := newTestServerWithConfig(t, Config{Dev: true, ProfileDir: profiles})
+	ts := newTestServerWithConfig(t, Config{Dev: true, ProfileDir: profiles, Notifier: n})
 	return ts, profiles
+}
+
+// fakeNotifier implements the UI's Notifier interface for config-page tests.
+type fakeNotifier struct {
+	available bool
+	enabled   bool
+	running   bool
+	detail    string
+	setErr    error
+	calls     []bool
+}
+
+func (f *fakeNotifier) Available() bool { return f.available }
+func (f *fakeNotifier) Enabled() bool   { return f.enabled }
+func (f *fakeNotifier) Running() bool   { return f.running }
+func (f *fakeNotifier) Detail() string {
+	if f.detail != "" {
+		return f.detail
+	}
+	return "off · /tmp/gatehouse-notify"
+}
+func (f *fakeNotifier) SetEnabled(enabled bool) error {
+	f.calls = append(f.calls, enabled)
+	if enabled && f.setErr != nil {
+		return f.setErr
+	}
+	f.enabled = enabled
+	f.running = enabled
+	return nil
 }
 
 // enrollConfigPassphrase writes a low-iteration verifier so the test does not
@@ -148,6 +181,97 @@ func TestConfigProfileChangeAppliesWithoutRestart(t *testing.T) {
 	status, body, _ := ts.get(t, "/config?flash=updated")
 	if status != http.StatusOK || !strings.Contains(body, "nono profile") {
 		t.Fatalf("reloaded config page = %d", status)
+	}
+}
+
+func TestConfigNotifierToggle(t *testing.T) {
+	notify := &fakeNotifier{available: true}
+	ts, _ := newConfigServerWithNotifier(t, notify)
+	port := ts.configPort(t)
+
+	status, body, _ := ts.get(t, "/config")
+	if status != http.StatusOK || !strings.Contains(body, `name="notify"`) || !strings.Contains(body, "Native approval popup") {
+		t.Fatalf("config page missing the notifier toggle:\n%s", body)
+	}
+	if strings.Contains(body, `name="notify" value="1" checked`) {
+		t.Fatal("notifier starts checked while disabled")
+	}
+
+	res, body := ts.postConfig(t, url.Values{
+		"host": {"127.0.0.1"}, "port": {port}, "profile": {"test"}, "notify": {"1"},
+	})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("enable notifier = %d, want 303\n%s", res.StatusCode, body)
+	}
+	if loc := res.Header.Get("Location"); !strings.Contains(loc, "native%20notifier%20enabled") {
+		t.Fatalf("enable redirect = %q", loc)
+	}
+	if !notify.enabled || len(notify.calls) != 1 || !notify.calls[0] {
+		t.Fatalf("fake notifier = %+v", notify)
+	}
+	saved, exists, err := config.Read(ts.store.Paths().Root)
+	if err != nil || !exists || saved.Notify == nil || !*saved.Notify {
+		t.Fatalf("saved notify = %+v exists=%t err=%v", saved, exists, err)
+	}
+	last := ts.store.JournalEntries()
+	if len(last) == 0 || last[len(last)-1].Payload["notify"] == nil {
+		t.Fatalf("notify change was not journaled")
+	}
+
+	status, body, _ = ts.get(t, "/config")
+	if status != http.StatusOK || !strings.Contains(body, `name="notify" value="1" checked`) {
+		t.Fatalf("enabled toggle is not checked:\n%s", body)
+	}
+
+	// An unchecked box disables it; the saved overlay records an explicit
+	// false so it wins over a GATEHOUSE_NOTIFY=1 environment fallback.
+	res, body = ts.postConfig(t, url.Values{
+		"host": {"127.0.0.1"}, "port": {port}, "profile": {"test"},
+	})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("disable notifier = %d, want 303\n%s", res.StatusCode, body)
+	}
+	if notify.enabled || len(notify.calls) != 2 || notify.calls[1] {
+		t.Fatalf("fake notifier after disable = %+v", notify)
+	}
+	saved, _, err = config.Read(ts.store.Paths().Root)
+	if err != nil || saved.Notify == nil || *saved.Notify {
+		t.Fatalf("saved notify after disable = %+v err=%v", saved, err)
+	}
+}
+
+func TestConfigNotifierUnavailable(t *testing.T) {
+	notify := &fakeNotifier{available: false, detail: "not installed · gatehouse-notify not found"}
+	ts, _ := newConfigServerWithNotifier(t, notify)
+	port := ts.configPort(t)
+
+	res, body := ts.postConfig(t, url.Values{
+		"host": {"127.0.0.1"}, "port": {port}, "profile": {"test"}, "notify": {"1"},
+	})
+	if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "not installed") {
+		t.Fatalf("unavailable notifier = %d\n%s", res.StatusCode, body)
+	}
+	if notify.enabled || len(notify.calls) != 0 {
+		t.Fatalf("unavailable notifier was toggled: %+v", notify)
+	}
+	if _, exists, _ := config.Read(ts.store.Paths().Root); exists {
+		t.Fatal("a rejected notifier change was persisted")
+	}
+}
+
+func TestConfigNotifierStartFailure(t *testing.T) {
+	notify := &fakeNotifier{available: true, setErr: errors.New("could not start")}
+	ts, _ := newConfigServerWithNotifier(t, notify)
+	port := ts.configPort(t)
+
+	res, body := ts.postConfig(t, url.Values{
+		"host": {"127.0.0.1"}, "port": {port}, "profile": {"test"}, "notify": {"1"},
+	})
+	if res.StatusCode != http.StatusInternalServerError || !strings.Contains(body, "did not start") {
+		t.Fatalf("start failure = %d\n%s", res.StatusCode, body)
+	}
+	if _, exists, err := config.Read(ts.store.Paths().Root); err != nil || exists {
+		t.Fatalf("failed start wrote config: exists=%t err=%v", exists, err)
 	}
 }
 

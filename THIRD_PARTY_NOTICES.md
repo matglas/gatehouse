@@ -38,6 +38,22 @@ This inventory follows `go.mod` and `vendor/modules.txt`.
 - The macOS Touch ID helper (`cmd/gatehouse-touch`) uses only Apple system
   frameworks (Foundation, Security, CryptoKit, LocalAuthentication). It has no
   third-party Swift package dependencies.
+
+## Optional Rust notifier
+
+`tools/gatehouse-notify` is an optional, separately built desktop popup. It is
+not part of the Go module, `vendor/`, `make build`, `make test`, or
+`make install`, and its dependencies are not vendored here. Building it with
+Cargo fetches the pinned Rune framework and their transitive crates from
+crates.io and the Rune Git repository; each remains under its own license. Run
+`cargo tree` or `cargo metadata` in `tools/gatehouse-notify` for the exact set.
+
+| Direct dependency | License |
+|---|---|
+| `rune` (github.com/anomalyco/rune) | MIT |
+| `serde` | MIT OR Apache-2.0 |
+| `serde_json` | MIT OR Apache-2.0 |
+| `minreq` | ISC |
 - No third-party code is copied into the project outside `vendor/`. If a
   dependency changes or is added, update this file and retain its license text
   in `vendor/`.

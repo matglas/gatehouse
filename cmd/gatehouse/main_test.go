@@ -129,6 +129,24 @@ func TestOpenCommandRejectsArguments(t *testing.T) {
 
 // TestJournalVerifyJSONHelper is re-executed as a child process by
 // TestJournalVerifyJSON; it exits immediately in normal test runs.
+func TestNotifierOriginPrefersExplicitLoopback(t *testing.T) {
+	cases := []struct {
+		addrs []string
+		want  string
+	}{
+		{[]string{"0.0.0.0:4137", "127.0.0.1:4137"}, "http://127.0.0.1:4137"},
+		{[]string{"[::]:4137", "[::1]:4137"}, "http://[::1]:4137"},
+		{[]string{"192.0.2.5:4137"}, ""},
+		{[]string{"127.0.0.1:0"}, ""},
+		{[]string{"127.0.0.1"}, ""},
+	}
+	for _, tc := range cases {
+		if got := notifierOrigin(tc.addrs); got != tc.want {
+			t.Errorf("notifierOrigin(%v) = %q, want %q", tc.addrs, got, tc.want)
+		}
+	}
+}
+
 func TestJournalVerifyJSONHelper(t *testing.T) {
 	if os.Getenv("GATEHOUSE_TEST_JOURNAL_STATE") == "" {
 		t.Skip("helper process only")

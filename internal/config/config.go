@@ -40,6 +40,9 @@ type File struct {
 	Host    string `json:"host,omitempty"`
 	Port    *int   `json:"port,omitempty"`
 	Profile string `json:"profile,omitempty"`
+	// Notify enables the optional native approval popup supervised by serve.
+	// A pointer distinguishes "absent, fall back" from an explicit false.
+	Notify *bool `json:"notify,omitempty"`
 }
 
 // NewFile builds an overlay with an explicit port.
@@ -64,9 +67,11 @@ type Settings struct {
 	Host          string
 	Port          int
 	Profile       string
+	Notify        bool
 	HostSource    Source
 	PortSource    Source
 	ProfileSource Source
+	NotifySource  Source
 }
 
 // Env is the environment used for keys the config file does not set. Passing
@@ -76,14 +81,16 @@ type Env struct {
 	Host    string
 	Port    string
 	Profile string
+	Notify  string
 }
 
-// EnvFromOS reads HOST, PORT, and GATEHOUSE_PROFILE.
+// EnvFromOS reads HOST, PORT, GATEHOUSE_PROFILE, and GATEHOUSE_NOTIFY.
 func EnvFromOS() Env {
 	return Env{
 		Host:    os.Getenv("HOST"),
 		Port:    os.Getenv("PORT"),
 		Profile: os.Getenv("GATEHOUSE_PROFILE"),
+		Notify:  os.Getenv("GATEHOUSE_NOTIFY"),
 	}
 }
 
@@ -211,10 +218,36 @@ func Resolve(root string, env Env) (Settings, File, error) {
 		s.Profile, s.ProfileSource = defaultProfile, SourceDefault
 	}
 
+	switch {
+	case f.Notify != nil:
+		s.Notify, s.NotifySource = *f.Notify, SourceConfig
+	case strings.TrimSpace(env.Notify) != "":
+		notify, err := parseBool(env.Notify)
+		if err != nil {
+			return Settings{}, File{}, fmt.Errorf("invalid GATEHOUSE_NOTIFY %q", env.Notify)
+		}
+		s.Notify, s.NotifySource = notify, SourceEnv
+	default:
+		s.Notify, s.NotifySource = false, SourceDefault
+	}
+
 	if err := ValidateProfileName(s.Profile); err != nil {
 		return Settings{}, File{}, err
 	}
 	return s, f, nil
+}
+
+// parseBool accepts the small truthy/falsey vocabulary used by serve's
+// environment switches.
+func parseBool(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true, nil
+	case "0", "false", "no", "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("expected 1/true/yes/on or 0/false/no/off")
+	}
 }
 
 // NormalizeHost trims whitespace and the brackets some environment files use

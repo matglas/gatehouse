@@ -1,0 +1,25 @@
+[package]
+name = "gatehouse-notify"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+minreq = { version = "2", default-features = false }
+
+# Rune ships patched copies of a few upstream crates. Cargo does not inherit a
+# dependency's [patch.crates-io], so every Rune app must repeat the list at the
+# same revision. See "Depending on Rune" in crates/rune/README.md upstream.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "3c2b1047f5585b0d93c00d0d59e32ab7fa55f115" }

@@ -66,6 +66,7 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	portRaw := strings.TrimSpace(r.PostForm.Get("port"))
 	profile := strings.TrimSpace(r.PostForm.Get("profile"))
 	secret := r.PostForm.Get("passphrase")
+	notify := r.PostForm.Get("notify") != ""
 
 	hosts, err := config.NormalizeHosts(hostRaw)
 	if err != nil {
@@ -99,11 +100,26 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 
 	curHosts, curPort := s.listenHosts()
 	curProfile := s.store.Profile()
+	curNotify := s.cfg.Notifier != nil && s.cfg.Notifier.Enabled()
 	addrChanged := !sameHosts(hosts, curHosts) || port != curPort
 	profileChanged := profile != curProfile
-	if !addrChanged && !profileChanged {
+	notifyChanged := notify != curNotify
+	if !addrChanged && !profileChanged && !notifyChanged {
 		redirect(w, "/config", "no changes")
 		return
+	}
+	if notify {
+		if s.cfg.Notifier == nil {
+			s.handleConfigPage(w, r, http.StatusBadRequest,
+				"The native notifier is not available in this build.")
+			return
+		}
+		if !s.cfg.Notifier.Available() {
+			s.handleConfigPage(w, r, http.StatusBadRequest, fmt.Sprintf(
+				"The native notifier is not installed: %s. Build it with `make notify` or install `gatehouse-notify` next to `gatehouse`.",
+				s.cfg.Notifier.Detail()))
+			return
+		}
 	}
 
 	if addrChanged {
@@ -150,8 +166,37 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	root := s.store.Paths().Root
-	if err := config.Write(root, config.NewFile(strings.Join(hosts, ","), port, profile)); err != nil {
+	if notifyChanged && s.cfg.Notifier != nil {
+		if err := s.cfg.Notifier.SetEnabled(notify); err != nil {
+			pending.close()
+			log.Printf("gatehouse: config: notifier: %v", err)
+			s.handleConfigPage(w, r, http.StatusInternalServerError,
+				"The native notifier did not start; nothing was changed: "+err.Error())
+			return
+		}
+	}
+	rollbackNotify := func() {
+		if notifyChanged && s.cfg.Notifier != nil {
+			if err := s.cfg.Notifier.SetEnabled(curNotify); err != nil {
+				log.Printf("gatehouse: config: restore notifier: %v", err)
+			}
+		}
+	}
+	saved, _, err := config.Read(root)
+	if err != nil {
 		pending.close()
+		rollbackNotify()
+		s.handleConfigPage(w, r, http.StatusInternalServerError,
+			"Could not read the saved configuration. Nothing was changed.")
+		return
+	}
+	saved.Host = strings.Join(hosts, ",")
+	saved.Port = &port
+	saved.Profile = profile
+	saved.Notify = &notify
+	if err := config.Write(root, saved); err != nil {
+		pending.close()
+		rollbackNotify()
 		log.Printf("gatehouse: config: save: %v", err)
 		s.handleConfigPage(w, r, http.StatusInternalServerError,
 			"Could not save the configuration. Nothing was changed.")
@@ -161,10 +206,18 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	if profileChanged {
 		s.store.SetProfile(profile)
 	}
-	s.journalConfigChange(curHosts, curPort, curProfile, hosts, port, profile)
+	s.journalConfigChange(curHosts, curPort, curProfile, curNotify, hosts, port, profile, notify)
 
 	if !addrChanged {
-		redirect(w, "/config", "default nono profile updated to "+profile)
+		switch {
+		case profileChanged && notifyChanged:
+			redirect(w, "/config", fmt.Sprintf(
+				"default nono profile updated to %s; native notifier %s", profile, onOff(notify)))
+		case profileChanged:
+			redirect(w, "/config", "default nono profile updated to "+profile)
+		default:
+			redirect(w, "/config", "native notifier "+onOff(notify))
+		}
 		return
 	}
 
@@ -207,6 +260,15 @@ func (s *Server) configPageData(r *http.Request) pageData {
 	data.ConfigNonLoopback = !config.AllLoopback(hosts)
 	data.ConfigDev = s.cfg.Dev
 	data.ConfigPassphrase = s.passphraseEnrolled()
+
+	if s.cfg.Notifier != nil {
+		data.ConfigNotify = s.cfg.Notifier.Enabled()
+		data.ConfigNotifyAvailable = s.cfg.Notifier.Available()
+		data.ConfigNotifyRunning = s.cfg.Notifier.Running()
+		data.ConfigNotifyDetail = s.cfg.Notifier.Detail()
+	} else {
+		data.ConfigNotifyDetail = "not available in this build"
+	}
 
 	s.listenMu.Lock()
 	bindWarn := s.bindWarn
@@ -266,7 +328,7 @@ func (s *Server) profileInstalled(name string) bool {
 	return false
 }
 
-func (s *Server) journalConfigChange(oldHosts []string, oldPort int, oldProfile string, hosts []string, port int, profile string) {
+func (s *Server) journalConfigChange(oldHosts []string, oldPort int, oldProfile string, oldNotify bool, hosts []string, port int, profile string, notify bool) {
 	payload := make(map[string]any)
 	if !sameHosts(oldHosts, hosts) || oldPort != port {
 		payload["listen"] = map[string]any{
@@ -276,6 +338,9 @@ func (s *Server) journalConfigChange(oldHosts []string, oldPort int, oldProfile 
 	}
 	if oldProfile != profile {
 		payload["profile"] = map[string]any{"from": oldProfile, "to": profile}
+	}
+	if oldNotify != notify {
+		payload["notify"] = map[string]any{"from": oldNotify, "to": notify}
 	}
 	if len(payload) == 0 {
 		return
@@ -288,6 +353,13 @@ func (s *Server) journalConfigChange(oldHosts []string, oldPort int, oldProfile 
 	}); err != nil {
 		log.Printf("gatehouse: config: journal: %v", err)
 	}
+}
+
+func onOff(on bool) string {
+	if on {
+		return "enabled"
+	}
+	return "disabled"
 }
 
 // prebindListeners proves the new address set is bindable before the current
