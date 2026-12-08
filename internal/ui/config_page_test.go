@@ -37,8 +37,31 @@ func newConfigServerWithNotifier(t *testing.T, n Notifier) (*testServer, string)
 			t.Fatal(err)
 		}
 	}
-	ts := newTestServerWithConfig(t, Config{Dev: true, ProfileDir: profiles, Notifier: n})
+	ts := newTestServerWithConfig(t, Config{
+		Dev:        true,
+		ProfileDir: profiles,
+		Notifier:   n,
+		ProfileLister: func(context.Context) ([]config.Profile, error) {
+			return []config.Profile{
+				{Name: "default", Source: "built-in"},
+				{Name: "test", Source: "user"},
+				{Name: "work", Source: "user"},
+			}, nil
+		},
+	})
 	return ts, profiles
+}
+
+// fixedProfiles injects a deterministic profile list so tests never depend on
+// the developer's nono install.
+func fixedProfiles(names ...string) func(context.Context) ([]config.Profile, error) {
+	return func(context.Context) ([]config.Profile, error) {
+		out := make([]config.Profile, 0, len(names))
+		for _, name := range names {
+			out = append(out, config.Profile{Name: name, Source: "user"})
+		}
+		return out, nil
+	}
 }
 
 // fakeNotifier implements the UI's Notifier interface for config-page tests.
@@ -284,7 +307,7 @@ func TestConfigRejectsUnknownProfile(t *testing.T) {
 	if res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unknown profile = %d, want 400\n%s", res.StatusCode, body)
 	}
-	if !strings.Contains(body, "not installed") {
+	if !strings.Contains(body, "not available") {
 		t.Fatalf("missing explanation:\n%s", body)
 	}
 	if got := ts.store.Profile(); got != "test" {
@@ -292,6 +315,47 @@ func TestConfigRejectsUnknownProfile(t *testing.T) {
 	}
 	if _, exists, _ := config.Read(ts.store.Paths().Root); exists {
 		t.Fatal("unknown profile was persisted")
+	}
+}
+
+func TestConfigListsAndSelectsBuiltInProfile(t *testing.T) {
+	ts, _ := newConfigServer(t)
+	status, body, _ := ts.get(t, "/config")
+	if status != http.StatusOK {
+		t.Fatalf("GET /config = %d", status)
+	}
+	for _, want := range []string{`<option value="default"`, "default · built-in"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("built-in default profile is missing from the dropdown (want %q):\n%s", want, body)
+		}
+	}
+
+	// A built-in profile has no file under ProfileDir, but it is still usable.
+	res, body := ts.postConfig(t, url.Values{
+		"host": {"127.0.0.1"}, "port": {ts.configPort(t)}, "profile": {"default"},
+	})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("selecting the built-in default = %d, want 303\n%s", res.StatusCode, body)
+	}
+	if got := ts.store.Profile(); got != "default" {
+		t.Fatalf("store profile = %q, want default", got)
+	}
+}
+
+func TestConfigProfileFallbackNote(t *testing.T) {
+	ts, _ := newConfigServer(t)
+	ts.srv.cfg.ProfileLister = func(context.Context) ([]config.Profile, error) {
+		return nil, errors.New("nono unavailable")
+	}
+	status, body, _ := ts.get(t, "/config")
+	if status != http.StatusOK {
+		t.Fatalf("GET /config = %d", status)
+	}
+	if !strings.Contains(body, "Could not list profiles with nono") {
+		t.Fatalf("missing fallback note:\n%s", body)
+	}
+	if !strings.Contains(body, `value="test"`) {
+		t.Fatalf("fallback directory profile is missing:\n%s", body)
 	}
 }
 
@@ -354,12 +418,13 @@ func TestConfigAddressChangeRestartsUI(t *testing.T) {
 	enrollConfigPassphrase(t, store, configTestPassphrase)
 
 	srv := New(store, Config{
-		Host:       "127.0.0.1",
-		Port:       0,
-		User:       "tester",
-		SocketPath: filepath.Join(dir, "ui.sock"),
-		ProfileDir: profiles,
-		Dev:        true,
+		Host:          "127.0.0.1",
+		Port:          0,
+		User:          "tester",
+		SocketPath:    filepath.Join(dir, "ui.sock"),
+		ProfileDir:    profiles,
+		ProfileLister: fixedProfiles("test"),
+		Dev:           true,
 	})
 	newPort := freeConfigPort(t)
 
@@ -444,11 +509,12 @@ func TestConfigFallsBackWhenSavedAddressCannotBind(t *testing.T) {
 	}
 	socket := filepath.Join(dir, "ui.sock")
 	srv := New(store, Config{
-		Host:       "192.0.2.99",
-		Port:       47999,
-		User:       "tester",
-		SocketPath: socket,
-		ProfileDir: t.TempDir(),
+		Host:          "192.0.2.99",
+		Port:          47999,
+		User:          "tester",
+		SocketPath:    socket,
+		ProfileDir:    t.TempDir(),
+		ProfileLister: fixedProfiles("test"),
 	})
 
 	// Simulate a previous good generation so the fallback has somewhere to go.
@@ -507,12 +573,13 @@ func TestConfigAddressChangeToMultipleHosts(t *testing.T) {
 	enrollConfigPassphrase(t, store, configTestPassphrase)
 
 	srv := New(store, Config{
-		Hosts:      []string{"127.0.0.1"},
-		Port:       0,
-		User:       "tester",
-		SocketPath: filepath.Join(dir, "ui.sock"),
-		ProfileDir: profiles,
-		Dev:        true,
+		Hosts:         []string{"127.0.0.1"},
+		Port:          0,
+		User:          "tester",
+		SocketPath:    filepath.Join(dir, "ui.sock"),
+		ProfileDir:    profiles,
+		ProfileLister: fixedProfiles("test"),
+		Dev:           true,
 	})
 
 	run := func() (context.CancelFunc, chan error) {

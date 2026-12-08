@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -299,12 +300,15 @@ func TestIsLoopback(t *testing.T) {
 }
 
 func TestValidateProfileName(t *testing.T) {
-	for _, name := range []string{"default", "work-2026", "a.b_c"} {
+	for _, name := range []string{"default", "work-2026", "a.b_c", "nolabs-ai/opencode", "a/b-c_d.e"} {
 		if err := ValidateProfileName(name); err != nil {
 			t.Errorf("%q rejected: %v", name, err)
 		}
 	}
-	for _, name := range []string{"", ".", "..", "../evil", "a/b", "a b", "a\\b", strings.Repeat("a", 129)} {
+	for _, name := range []string{
+		"", ".", "..", "../evil", "a/b/../c", "/abs", "a/", "a//b", "a b", "a\\b",
+		"a/.hidden", ".hidden/name", strings.Repeat("a", 129),
+	} {
 		if err := ValidateProfileName(name); err == nil {
 			t.Errorf("%q accepted", name)
 		}
@@ -336,6 +340,59 @@ func TestProfiles(t *testing.T) {
 
 	if got := Profiles(filepath.Join(dir, "missing")); got != nil {
 		t.Fatalf("missing directory = %v", got)
+	}
+}
+
+func TestAvailableProfilesUsesNonoCLI(t *testing.T) {
+	binDir := t.TempDir()
+	payload := `[{"name":"default","source":"built-in","description":"Default"},` +
+		`{"name":"nolabs-ai/opencode","source":"pack","description":"OpenCode"},` +
+		`{"name":"broken/profile","source":"pack","error":"parse error"},` +
+		`{"name":"../evil","source":"user"}]`
+	script := "#!/bin/sh\nprintf '%s' '" + payload + "'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "nono"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	profiles, err := AvailableProfiles(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatalf("AvailableProfiles: %v", err)
+	}
+	var names []string
+	for _, p := range profiles {
+		names = append(names, p.Name)
+		if p.Name == "broken/profile" || p.Name == "../evil" {
+			t.Fatalf("unusable profile %q was listed", p.Name)
+		}
+	}
+	want := []string{"default", "nolabs-ai/opencode"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("profiles = %v, want %v", names, want)
+	}
+	if profiles[0].Source != "built-in" {
+		t.Fatalf("default source = %q", profiles[0].Source)
+	}
+}
+
+func TestAvailableProfilesFallsBackWithoutNono(t *testing.T) {
+	profileDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(profileDir, "work.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+
+	profiles, err := AvailableProfiles(context.Background(), profileDir)
+	if err == nil {
+		t.Fatal("expected a fallback error when nono is missing")
+	}
+	var names []string
+	for _, p := range profiles {
+		names = append(names, p.Name)
+	}
+	want := []string{"default", "work"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("fallback profiles = %v, want %v", names, want)
 	}
 }
 

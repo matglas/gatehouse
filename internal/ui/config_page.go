@@ -1,12 +1,12 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -86,10 +86,9 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		s.handleConfigPage(w, r, http.StatusBadRequest, "Profile: "+err.Error()+".")
 		return
 	}
-	if !s.profileInstalled(profile) {
+	if !s.profileAvailable(r.Context(), profile) {
 		s.handleConfigPage(w, r, http.StatusBadRequest, fmt.Sprintf(
-			"Profile %q is not installed under %s. Add the profile first, then reload this page.",
-			profile, core.HomeShort(s.cfg.ProfileDir)))
+			"Profile %q is not available to nono. Pick a profile from `nono profile list` and reload this page.", profile))
 		return
 	}
 	if s.cfg.Dev && !config.AllLoopback(hosts) {
@@ -255,7 +254,9 @@ func (s *Server) configPageData(r *http.Request) pageData {
 	data.ConfigHost = strings.Join(hosts, ",")
 	data.ConfigPort = strconv.Itoa(port)
 	data.ConfigProfile = s.store.Profile()
-	data.ConfigProfiles = s.installedProfiles(data.ConfigProfile)
+	profiles, profileNote := s.profileChoices(r.Context(), data.ConfigProfile)
+	data.ConfigProfiles = profiles
+	data.ConfigProfileNote = profileNote
 	data.ConfigBoundAddr = strings.Join(s.Addrs(), ", ")
 	data.ConfigNonLoopback = !config.AllLoopback(hosts)
 	data.ConfigDev = s.cfg.Dev
@@ -300,28 +301,49 @@ func (s *Server) configPageData(r *http.Request) pageData {
 	return data
 }
 
-// installedProfiles returns the strict dropdown choices: the profiles actually
-// installed under the nono profile directory, plus the current value so a
-// profile removed from disk stays visible.
-func (s *Server) installedProfiles(current string) []string {
-	out := config.Profiles(s.cfg.ProfileDir)
-	found := false
-	for _, p := range out {
-		if p == current {
-			found = true
-			break
+// profileChoices returns the profile dropdown values and an optional note when
+// discovery fell back to the profile directory. The current value is always
+// included so a profile removed from disk stays visible and re-selectable.
+func (s *Server) profileChoices(ctx context.Context, current string) ([]config.Profile, string) {
+	var (
+		profiles []config.Profile
+		err      error
+	)
+	if s.cfg.ProfileLister != nil {
+		profiles, err = s.cfg.ProfileLister(ctx)
+	} else {
+		profiles, err = config.AvailableProfiles(ctx, s.cfg.ProfileDir)
+	}
+	if err != nil && len(profiles) == 0 {
+		profiles = config.FallbackProfiles(s.cfg.ProfileDir)
+	}
+
+	out := make([]config.Profile, 0, len(profiles)+1)
+	seen := make(map[string]bool, len(profiles)+1)
+	for _, p := range profiles {
+		if !p.Usable() || seen[p.Name] {
+			continue
 		}
+		seen[p.Name] = true
+		out = append(out, p)
 	}
-	if current != "" && !found {
-		out = append(out, current)
+	if current != "" && config.ValidateProfileName(current) == nil && !seen[current] {
+		seen[current] = true
+		out = append(out, config.Profile{Name: current})
 	}
-	sort.Strings(out)
-	return out
+
+	note := ""
+	if err != nil {
+		note = "Could not list profiles with nono (" + err.Error() +
+			"); showing the profile directory and the built-in default. Other built-in profiles may be missing."
+	}
+	return out, note
 }
 
-func (s *Server) profileInstalled(name string) bool {
-	for _, p := range s.installedProfiles(s.store.Profile()) {
-		if p == name {
+func (s *Server) profileAvailable(ctx context.Context, name string) bool {
+	profiles, _ := s.profileChoices(ctx, s.store.Profile())
+	for _, p := range profiles {
+		if p.Name == name {
 			return true
 		}
 	}

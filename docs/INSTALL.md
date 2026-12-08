@@ -334,10 +334,13 @@ supervisor process.
   enrolled with `gatehouse-passphrase set` (the same secret used for remote
   login and execution approval). If no passphrase is enrolled, the page refuses
   the change and says how to set one. Attempts are rate limited.
-- **Profile changes apply live.** A new default nono profile takes effect for
-  new requests immediately. Requests already filed keep the profile they were
-  frozen and approved with; changing the default never invalidates a pending
-  approval.
+- **Profile changes apply live.** The dropdown is populated from
+  `nono profile list --json`, so built-in profiles such as `default`, installed
+  pack profiles, and user profiles all appear. If nono cannot be run, the page
+  falls back to the user profile directory plus `default` and says so. A new
+  default nono profile takes effect for new requests immediately. Requests
+  already filed keep the profile they were frozen and approved with; changing
+  the default never invalidates a pending approval.
 - **Native popup is a child.** Ticking the popup starts `gatehouse-notify`
   under the supervisor; unticking stops it. It only reads the inbox and opens
   request pages. If the binary is not installed, the page refuses the change and

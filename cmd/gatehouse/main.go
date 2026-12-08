@@ -789,11 +789,13 @@ func envOr(key, def string) string {
 	return def
 }
 
-// profileInstalled reports whether a nono profile file exists under the
-// user's profile directory.
+// profileInstalled reports whether nono can run the named profile. It asks the
+// CLI so built-in and pack profiles are recognised, and falls back to the user
+// profile directory when nono cannot be run.
 func profileInstalled(name string) bool {
-	for _, p := range config.Profiles(config.ProfileDir(core.Home)) {
-		if p == name {
+	profiles, _ := config.AvailableProfiles(context.Background(), config.ProfileDir(core.Home))
+	for _, p := range profiles {
+		if p.Name == name {
 			return true
 		}
 	}

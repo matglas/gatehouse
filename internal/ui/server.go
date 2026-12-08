@@ -45,6 +45,10 @@ type Config struct {
 	// ProfileDir is where nono profiles are installed. Empty falls back to
 	// ~/.config/nono/profiles. Tests point it at a temp directory.
 	ProfileDir string
+	// ProfileLister returns the profiles nono can run. Nil uses
+	// `nono profile list --json` and falls back to ProfileDir. Tests inject a
+	// fixed list so the page never depends on the developer's nono install.
+	ProfileLister func(context.Context) ([]config.Profile, error)
 	// Dev explicitly disables the WebAuthn human-presence requirement for
 	// dangerous approvals. It is only settable through `serve --dev` /
 	// GATEHOUSE_DEV=1, which also refuses a non-loopback HOST.

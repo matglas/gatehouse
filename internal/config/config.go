@@ -11,15 +11,19 @@
 package config
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -363,9 +367,12 @@ func ValidatePort(port int) error {
 	return nil
 }
 
-// ValidateProfileName enforces a conservative file-name shape. The name is used
-// directly as a nono profile argument and as a file name under the nono profile
-// directory, so path separators and leading dots are refused.
+// ValidateProfileName enforces a conservative shape for a nono profile
+// reference. The name is passed directly to `nono run --profile` and, for a
+// user profile, names a file under the nono profile directory. A pack profile
+// carries a namespace ("nolabs-ai/opencode"), so a forward slash is allowed
+// between segments. Empty, ".", and ".." segments and segments that start with
+// a dot are refused so the name can never escape the profile directory.
 func ValidateProfileName(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -374,14 +381,25 @@ func ValidateProfileName(name string) error {
 	if len(name) > 128 {
 		return fmt.Errorf("profile %q is longer than 128 characters", name)
 	}
-	if strings.HasPrefix(name, ".") {
-		return fmt.Errorf("profile %q must not start with a dot", name)
+	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "/") {
+		return fmt.Errorf("profile %q must not start with a dot or a slash", name)
 	}
-	for _, r := range name {
-		ok := r == '.' || r == '_' || r == '-' ||
-			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
-		if !ok {
-			return fmt.Errorf("profile %q may contain only letters, digits, '.', '_', and '-'", name)
+	if strings.HasSuffix(name, "/") {
+		return fmt.Errorf("profile %q must not end with a slash", name)
+	}
+	for _, segment := range strings.Split(name, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("profile %q has an empty or relative path segment", name)
+		}
+		if strings.HasPrefix(segment, ".") {
+			return fmt.Errorf("profile %q has a segment that starts with a dot", name)
+		}
+		for _, r := range segment {
+			ok := r == '.' || r == '_' || r == '-' ||
+				(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+			if !ok {
+				return fmt.Errorf("profile %q may contain only letters, digits, '.', '_', '-', and '/'", name)
+			}
 		}
 	}
 	return nil
@@ -421,6 +439,96 @@ func Profiles(dir string) []string {
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// Profile is one entry reported by `nono profile list --json`. Source is
+// "built-in", "pack", or "user"; Error is set when nono found a profile but
+// could not parse it, and such an entry cannot be selected.
+type Profile struct {
+	Name        string   `json:"name"`
+	Source      string   `json:"source"`
+	Description string   `json:"description"`
+	Extends     []string `json:"extends"`
+	Error       string   `json:"error"`
+}
+
+// Usable reports whether nono could load the profile and the name is safe to
+// pass back on the command line or persist.
+func (p Profile) Usable() bool {
+	return p.Name != "" && p.Error == "" && ValidateProfileName(p.Name) == nil
+}
+
+// ListProfiles runs `nono profile list --json` and parses the result. The JSON
+// form is the only complete view: it includes built-in profiles such as
+// "default" that have no file under the user profile directory, as well as
+// installed pack profiles.
+func ListProfiles(ctx context.Context) ([]Profile, error) {
+	bin, err := exec.LookPath("nono")
+	if err != nil {
+		return nil, fmt.Errorf("nono not found in PATH: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "profile", "list", "--json")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("nono profile list: %w: %s", err, msg)
+		}
+		return nil, fmt.Errorf("nono profile list: %w", err)
+	}
+	var raw []Profile
+	if err := json.Unmarshal(stdout.Bytes(), &raw); err != nil {
+		return nil, fmt.Errorf("nono profile list: decode JSON: %w", err)
+	}
+	return raw, nil
+}
+
+// AvailableProfiles returns the profiles a human can choose as the default.
+// It prefers the nono CLI so built-ins and packs are complete, and falls back
+// to the user profile directory plus the built-in default when the CLI cannot
+// be run. The error is non-nil only for a degraded fallback; the caller can
+// still render the returned choices.
+func AvailableProfiles(ctx context.Context, dir string) ([]Profile, error) {
+	profiles, err := ListProfiles(ctx)
+	if err != nil {
+		return FallbackProfiles(dir), err
+	}
+	return usableProfiles(profiles), nil
+}
+
+// FallbackProfiles is the discovery used when `nono profile list` cannot be
+// run: every user profile file plus the built-in "default" profile.
+func FallbackProfiles(dir string) []Profile {
+	out := []Profile{{
+		Name:        defaultProfile,
+		Source:      "built-in",
+		Description: "Default conservative base profile",
+	}}
+	seen := map[string]bool{defaultProfile: true}
+	for _, name := range Profiles(dir) {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, Profile{Name: name, Source: "user"})
+	}
+	return out
+}
+
+func usableProfiles(in []Profile) []Profile {
+	out := make([]Profile, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, p := range in {
+		if !p.Usable() || seen[p.Name] {
+			continue
+		}
+		seen[p.Name] = true
+		out = append(out, p)
+	}
 	return out
 }
 

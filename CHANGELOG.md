@@ -69,6 +69,16 @@ All notable changes to gatehouse are documented here. The format follows
   command. The launcher uses fixed argv, one prompt per token, and a launch rate
   limit; the Terminal helper and browser passkey remain.
 
+### Fixed
+
+- The loopback `/config` profile dropdown now lists every profile nono can run
+  by reading `nono profile list --json`: built-in profiles such as `default`
+  and installed pack profiles were missing because only the user profile
+  directory was scanned. When the CLI cannot be run, the page falls back to the
+  directory plus the built-in default and explains the degraded list. Pack
+  references (`namespace/name`) are accepted, and profiles that nono reports
+  with a parse error are not offered.
+
 ### Changed
 
 - The supervisor restarts a component immediately, without backoff, when it

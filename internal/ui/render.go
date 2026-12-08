@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/matglas/gatehouse/internal/config"
 	"github.com/matglas/gatehouse/internal/core"
 )
 
@@ -206,7 +207,8 @@ type pageData struct {
 	ConfigHost            string
 	ConfigPort            string
 	ConfigProfile         string
-	ConfigProfiles        []string
+	ConfigProfiles        []config.Profile
+	ConfigProfileNote     string
 	ConfigHostSource      string
 	ConfigPortSource      string
 	ConfigProfileSource   string

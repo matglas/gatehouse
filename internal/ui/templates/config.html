@@ -48,10 +48,12 @@
       </label>
       <label class="field"><span>Default nono profile</span>
         <select name="profile">
-          {{range .ConfigProfiles}}<option value="{{.}}"{{if eq . $.ConfigProfile}} selected{{end}}>{{.}}</option>{{end}}
+          {{range .ConfigProfiles}}<option value="{{.Name}}"{{if eq .Name $.ConfigProfile}} selected{{end}}>{{.Name}}{{if .Source}} · {{.Source}}{{end}}</option>{{end}}
         </select>
       </label>
     </div>
+    {{if .ConfigProfileNote}}<p class="fine warn">{{.ConfigProfileNote}}</p>{{end}}
+    <p class="fine">Profiles come from <span class="mono">nono profile list</span>, so built-in profiles such as <span class="mono">default</span>, installed packs, and your own profiles all appear. Add or remove a profile outside nono, then reload this page.</p>
     <p class="fine">Comma- or space-separate IP literals and <span class="mono">localhost</span>; list one wildcard (<span class="mono">0.0.0.0</span> or <span class="mono">::</span>) alone. Every address uses the same port. A non-loopback-only list also gets <span class="mono">127.0.0.1</span> on that port so this page stays reachable. Port 0 is refused because an ephemeral port cannot be reopened. {{if .ConfigDev}}Dev mode refuses a non-loopback host.{{end}}</p>
 
     <label class="confirm">
