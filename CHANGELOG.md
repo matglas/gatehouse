@@ -71,6 +71,10 @@ All notable changes to gatehouse are documented here. The format follows
 
 ### Fixed
 
+- The loopback `/config` form no longer lets a password manager write its saved
+  username into the host or port input when it fills the shared-passphrase
+  field. Both address inputs are marked `data-1p-ignore`, so only the passphrase
+  is filled.
 - The native approval popup is started with a `http://localhost:<port>` origin
   instead of a bound `127.0.0.1`/`::1` literal, so clicking a card opens a
   working approval page. Opening `127.0.0.1` sent dangerous approvals to the

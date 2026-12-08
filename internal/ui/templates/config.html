@@ -41,10 +41,12 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="config-grid">
       <label class="field"><span>Host(s)</span>
-        <input name="host" value="{{.ConfigHost}}" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        <!-- data-1p-ignore: a password manager sees the tell-tale passphrase field
+             below and otherwise writes the saved username into this text input. -->
+        <input name="host" value="{{.ConfigHost}}" autocomplete="off" data-1p-ignore autocapitalize="off" spellcheck="false" required>
       </label>
       <label class="field"><span>Port</span>
-        <input name="port" value="{{.ConfigPort}}" inputmode="numeric" pattern="[0-9]+" autocomplete="off" required>
+        <input name="port" value="{{.ConfigPort}}" inputmode="numeric" pattern="[0-9]+" autocomplete="off" data-1p-ignore required>
       </label>
       <label class="field"><span>Default nono profile</span>
         <select name="profile">

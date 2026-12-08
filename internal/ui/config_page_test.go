@@ -149,6 +149,43 @@ func TestConfigPageLoopbackOnly(t *testing.T) {
 	}
 }
 
+func TestConfigAutofillLeavesAddressFieldsAlone(t *testing.T) {
+	ts, _ := newConfigServer(t)
+	enrollConfigPassphrase(t, ts.store, configTestPassphrase)
+	status, body, _ := ts.get(t, "/config")
+	if status != http.StatusOK {
+		t.Fatalf("GET /config = %d", status)
+	}
+
+	// A password manager fills the nearest text input before the passphrase with
+	// the saved username. Keep it away from the address fields.
+	tags := make(map[string]string)
+	for _, name := range []string{"host", "port", "passphrase"} {
+		attr := `name="` + name + `"`
+		at := strings.Index(body, attr)
+		if at < 0 {
+			t.Fatalf("config page is missing the %s input", name)
+		}
+		open := strings.LastIndex(body[:at], "<input")
+		end := strings.Index(body[at:], ">")
+		if open < 0 || end < 0 {
+			t.Fatalf("could not isolate the %s input", name)
+		}
+		tags[name] = body[open : at+end+1]
+	}
+	for _, name := range []string{"host", "port"} {
+		if !strings.Contains(tags[name], "data-1p-ignore") {
+			t.Fatalf("%s input lets a password manager fill it: %s", name, tags[name])
+		}
+	}
+	if strings.Contains(tags["passphrase"], "data-1p-ignore") {
+		t.Fatalf("passphrase input should stay fillable: %s", tags["passphrase"])
+	}
+	if !strings.Contains(tags["passphrase"], `autocomplete="current-password"`) {
+		t.Fatalf("passphrase input lost its autocomplete hint: %s", tags["passphrase"])
+	}
+}
+
 func TestConfigCSRF(t *testing.T) {
 	ts, _ := newConfigServer(t)
 	form := url.Values{"host": {"127.0.0.1"}, "port": {ts.configPort(t)}, "profile": {"test"}}
