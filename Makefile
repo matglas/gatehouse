@@ -3,7 +3,7 @@ PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 UNAME_S := $(shell uname -s)
 
-.PHONY: build helpers touch passphrase test vet run clean install uninstall notify
+.PHONY: build helpers touch passphrase test vet hooks run clean install uninstall notify
 
 build:
 	mkdir -p bin
@@ -14,6 +14,9 @@ test:
 
 vet:
 	$(GO) vet -mod=vendor ./...
+
+hooks:
+	./scripts/install-git-hooks.sh
 
 touch:
 	mkdir -p bin
