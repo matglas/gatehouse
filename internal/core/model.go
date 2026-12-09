@@ -218,6 +218,15 @@ type StepView struct {
 	Checkpoint bool      `json:"checkpoint"`
 	Note       string    `json:"note,omitempty"`
 	State      StepState `json:"state"`
+	// Shell is the declared `shell: true` flag, carried through so the review
+	// page can tell a script body from an argv step without re-reading the
+	// runbook document.
+	Shell bool `json:"shell"`
+	// ArgvSegments classifies argv words for the chip row. Presentation-only.
+	ArgvSegments []ScriptSegment `json:"-"`
+	// Script is presentation-only data built by the UI for a declared shell
+	// step. It is never serialized, hashed, or part of any decision.
+	Script *ScriptView `json:"-"`
 	// Live is the human-only rolling output of a step that is still running.
 	// It is never part of PublicStatus; the agent sees output only after the
 	// human approves retrieval.
@@ -228,6 +237,37 @@ type StepView struct {
 	RetrieveEligible  bool            `json:"retrieveEligible,omitempty"`
 	RetrievedBy       string          `json:"retrievedBy,omitempty"`
 	RetrievedAt       int64           `json:"retrievedAt,omitempty"`
+}
+
+// ScriptView is the request page's rendering of a declared shell body. It is
+// derived from the frozen argv, never stored, and never influences approval:
+// the human still reviews the whole body, and the highlighting only points at
+// what the UI could classify.
+type ScriptView struct {
+	Interpreter string          // argv[0], e.g. "/bin/sh"
+	Body        string          // argv[2], exactly as it will run
+	Segments    []ScriptSegment // concatenates to Body
+	Gutter      string          // "1\n2\n…" for the line-number column
+	Facts       ScriptFacts
+	ParseError  string // non-empty when the highlighter stopped early
+	Truncated   bool   // body was too large to parse; shown plain
+}
+
+// ScriptSegment is a run of body bytes sharing one highlight class.
+type ScriptSegment struct {
+	Text  string
+	Class string
+}
+
+// ScriptFacts is what the highlighter could and could not classify. It is a
+// reading aid, not a risk verdict.
+type ScriptFacts struct {
+	Commands      []string
+	Writes        []string
+	Substitutions int
+	HasEval       bool
+	HasSource     bool
+	DownloadExec  bool
 }
 
 // StepResultView is the UI-facing result of one step.

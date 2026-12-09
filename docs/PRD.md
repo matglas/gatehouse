@@ -207,7 +207,7 @@ a diff and must be re-approved against the new state.
 | FR-6 | Single-use approval | Approval binds request id + runbook hash + rendered argv hash + nonce; uses the runbook TTL (default 15 min); second claim fails |
 | FR-7 | Needs-info round trip | Question delivered to requesting agent; reply returns as a linked request revision |
 | FR-8 | Executor claims and verifies | Lease prevents double execution; precondition failure = no execution |
-| FR-9 | Deterministic execution | Only the frozen `nono run` argv; argv arrays, never a shell string; timeout kills the process group; stdout/stderr/exit captured per step with a size cap |
+| FR-9 | Deterministic execution | Only the frozen `nono run` argv; a declared `shell: true` string compiles to `/bin/sh -c` at normalize time and the human reviews that exact body; timeout kills the process group; stdout/stderr/exit captured per step with a size cap |
 | FR-10 | Checkpoints | Pause after the marked step succeeds; continuation is its own decision; no auto-resume; a final-step checkpoint is a no-op |
 | FR-11 | Audit journal | Hash-chained JSONL with per-entry `prev`/`hash`; Merkle checkpoint per 1000 entries; head anchor; `gatehouse journal verify [--deep]`; sandboxed records carry a nono session id |
 | FR-12 | Denial capture | Wrapper recognises denial events and files denial records without agent cooperation |
@@ -249,8 +249,10 @@ a diff and must be re-approved against the new state.
 network[], sockets[]}`, `checkpoint`, `retrieve_output`, `expect {exit,
 stdout_contains}`, `inputs[]`. `read`/`write` are directories; `read_files`,
 `allow_files`, and `write_files` are single files and render to nono's file
-flags. `retrieve_output: true` asks the human to share that step's output with
-the agent; it is a request, not a grant.
+flags. A string `run` requires `shell: true` and is frozen as
+`["/bin/sh", "-c", body]`; the request page shows that body verbatim, with
+line numbers and advisory highlighting. `retrieve_output: true` asks the human
+to share that step's output with the agent; it is a request, not a grant.
 
 ### 8.3 Decision (`decisions/GH-####-<nonce>.json`)
 

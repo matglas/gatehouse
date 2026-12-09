@@ -146,7 +146,9 @@ Normalization rules:
   All grant paths, step inputs, and declared inputs are expanded against the
   runbook cwd.
 - A string `run` requires `shell: true` and becomes `/bin/sh -c <string>`.
-  An argv list is used as-is. NUL bytes are rejected.
+  An argv list is used as-is. NUL bytes are rejected. The UI renders the
+  compiled body as a line-numbered block; its highlighting is derived from the
+  frozen argv at render time and is never stored, hashed, or part of a decision.
 - Timeout: default 300s, 1..1800s. TTL: default 15m, clamped 1..1440.
 - `grant.network` is not path-expanded; read/write/sockets and the file grants
   are.

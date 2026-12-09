@@ -704,7 +704,24 @@ func (s *Server) renderInbox(w http.ResponseWriter, r *http.Request, filter, fla
 	s.render(w, http.StatusOK, "inbox.html", data)
 }
 
+// decorateScripts attaches presentation-only highlighting to declared shell
+// steps. It runs at render time against the frozen argv, and never changes the
+// request, the decision binding, or what the executor runs.
+func decorateScripts(view core.Request) core.Request {
+	steps := make([]core.StepView, len(view.Steps))
+	copy(steps, view.Steps)
+	for i := range steps {
+		steps[i].ArgvSegments = argvSegments(steps[i].Argv)
+		if steps[i].Shell {
+			steps[i].Script = buildScriptView(steps[i].Argv)
+		}
+	}
+	view.Steps = steps
+	return view
+}
+
 func (s *Server) renderDetail(w http.ResponseWriter, req *http.Request, view core.Request, flash string) {
+	view = decorateScripts(view)
 	watch := terminalState(view.State)
 	live := view.State == core.StateRunning || view.State == core.StateApproved
 	focus := focusTarget(view)
@@ -831,6 +848,7 @@ func (s *Server) renderMobileInboxStatus(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) renderMobileDetail(w http.ResponseWriter, r *http.Request, view core.Request, framed bool, flash string) {
+	view = decorateScripts(view)
 	data := s.basePage(r, view.ID, "mobile", cspMobile)
 	data.Flash = flash
 	data.Framed = framed

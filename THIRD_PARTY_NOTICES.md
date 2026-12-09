@@ -13,6 +13,7 @@ This inventory follows `go.mod` and `vendor/modules.txt`.
 | Module | Version | License | Copyright notice | Vendored license |
 |---|---|---|---|---|
 | `github.com/go-webauthn/webauthn` | v0.15.0 | BSD-3-Clause | Copyright (c) 2025 github.com/go-webauthn/webauthn authors | `vendor/github.com/go-webauthn/webauthn/LICENSE` |
+| `mvdan.cc/sh/v3` | v3.12.0 | BSD-3-Clause | Copyright (c) 2016, Daniel Martí. All rights reserved. | `vendor/mvdan.cc/sh/v3/LICENSE` |
 | `gopkg.in/yaml.v3` | v3.0.1 | MIT AND Apache-2.0 (dual) | Copyright (c) 2006-2011 Kirill Simonov (MIT portions); Copyright (c) 2011-2019 Canonical Ltd (Apache-2.0 portions) | `vendor/gopkg.in/yaml.v3/LICENSE`, `vendor/gopkg.in/yaml.v3/NOTICE` |
 
 ## Transitive dependencies

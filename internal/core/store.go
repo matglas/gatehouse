@@ -1119,6 +1119,7 @@ func (s *Store) viewLocked(record RequestRecord) Request {
 			Checkpoint:        sp.Checkpoint,
 			Note:              note,
 			State:             state,
+			Shell:             sp.Shell,
 			Live:              live,
 			Result:            resultView,
 			RetrieveRequested: sp.RetrieveOutput,

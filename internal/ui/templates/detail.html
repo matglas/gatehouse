@@ -45,7 +45,26 @@
               <span class="step-title">{{$s.Title}}</span>
               <span class="step-state">{{stepLabel $s}}</span>
             </div>
-            <code class="argv">{{range $s.Argv}}<span>{{.}}</span>{{end}}</code>
+            {{with $s.Script}}<div class="script">
+              <div class="script-head">
+                <span class="script-interp">{{.Interpreter}} -c</span>
+                <span class="script-tag">shell body · shown exactly as it runs</span>
+              </div>
+              <div class="script-body">
+                <pre class="script-gutter" aria-hidden="true">{{.Gutter}}</pre>
+                <pre class="script-code">{{range .Segments}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>
+              </div>
+              <div class="script-facts">
+                <span class="sf sf-ok">{{len .Facts.Commands}} command{{if ne (len .Facts.Commands) 1}}s{{end}}</span>
+                {{if .Facts.Writes}}<span class="sf sf-write">{{len .Facts.Writes}} write{{if ne (len .Facts.Writes) 1}}s{{end}}</span>{{end}}
+                {{if .Facts.Substitutions}}<span class="sf sf-unknown">{{.Facts.Substitutions}} substitution{{if ne .Facts.Substitutions 1}}s{{end}}</span>{{end}}
+                {{if .Facts.HasEval}}<span class="sf sf-unknown">eval</span>{{end}}
+                {{if .Facts.HasSource}}<span class="sf sf-unknown">source</span>{{end}}
+                {{if .Facts.DownloadExec}}<span class="sf sf-warn">downloads and runs</span>{{end}}
+                {{if .ParseError}}<span class="sf sf-unknown">highlighting stopped early</span>{{end}}
+                <span class="sf sf-note">highlighting is a reading aid, not a safety check</span>
+              </div>
+            </div>{{else}}<code class="argv">{{range $s.ArgvSegments}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</code>{{end}}
             <div class="step-meta">
               {{if $s.Cwd}}<span>cwd <b>{{$s.Cwd}}</b></span>{{end}}
               <span>timeout {{$s.Timeout}}s</span>
@@ -72,7 +91,7 @@
         </li>
         {{if $s.Checkpoint}}<li class="checkpoint"><span class="cp-mark">◆</span> pauses after this step — the remaining steps need a new response</li>{{end}}{{end}}
       </ol>
-      <p class="fine">argv arrays only · parameters already substituted · no shell string is ever built</p>
+      <p class="fine">argv steps run exactly as listed · shell bodies are shown as written · parameters are already substituted</p>
     </div>
 
     {{template "thread" .Request}}

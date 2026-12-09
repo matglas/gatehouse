@@ -332,6 +332,35 @@ a.m-brand:hover { text-decoration: none; }
   word-break: break-all;
 }
 .m-argv span:first-child { color: #e6edf5; border-color: #26303c; }
+.m-argv .sx-cmd { color: #e6edf5; font-weight: 600; }
+.m-argv .sx-flag { color: #e8b04b; }
+.m-argv .sx-path { color: #8fc4f5; }
+.m-argv .sx-var { color: #c7b9f0; }
+
+/* ── declared shell bodies ──────────────────────────────── */
+.script { margin-top: 7px; border: 1px solid #1b212a; border-radius: 7px; background: #0b0e13; overflow: hidden; }
+.script-head { display: flex; align-items: baseline; gap: 8px; padding: 5px 8px; border-bottom: 1px solid #171d25; background: #0d1117; }
+.script-interp { font: 10.5px var(--mono); color: #e6edf5; }
+.script-tag { font-size: 9.5px; color: var(--dim); }
+.script-body { display: flex; overflow-x: auto; }
+.script-gutter { margin: 0; padding: 6px 6px 6px 8px; text-align: right; color: var(--dim); font: 10.5px/1.45 var(--mono); user-select: none; position: sticky; left: 0; background: #0b0e13; border-right: 1px solid #171d25; }
+.script-code { margin: 0; padding: 6px 9px 6px 8px; font: 10.5px/1.45 var(--mono); color: #c7d0da; white-space: pre; tab-size: 4; }
+.script-code .sx-cmd { color: #e6edf5; font-weight: 600; }
+.script-code .sx-flag { color: #e8b04b; }
+.script-code .sx-path { color: #8fc4f5; }
+.script-code .sx-str { color: #9ed3b5; }
+.script-code .sx-var { color: #c7b9f0; }
+.script-code .sx-arith { color: #c7b9f0; font-style: italic; }
+.script-code .sx-subst { color: #e6bd7f; border-bottom: 1px dotted #6b5530; }
+.script-code .sx-op { color: var(--muted); font-weight: 600; }
+.script-code .sx-cm { color: var(--dim); font-style: italic; }
+.script-facts { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 8px; border-top: 1px solid #171d25; background: #0d1117; }
+.sf { font: 9.5px var(--mono); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line-2); color: var(--muted); }
+.sf-ok { color: #9ed3b5; border-color: #22402f; background: #0f1a14; }
+.sf-write { color: #8fc4f5; border-color: #24384a; background: #111a24; }
+.sf-unknown { color: #e6bd7f; border-color: #453a24; background: #1d1810; }
+.sf-warn { color: #ef5a63; border-color: #4a2427; background: #1d1012; }
+.sf-note { border-style: dashed; color: var(--dim); margin-left: auto; }
 
 .m-step-meta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-top: 7px; font-size: 10.5px; color: var(--dim); }
 .m-step-meta .g { font: 10px var(--mono); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--line-2); }

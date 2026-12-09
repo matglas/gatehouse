@@ -124,7 +124,24 @@
           <span class="m-step-title">{{$s.Title}}</span>
           <span class="m-step-state">{{mobileStepLabel $s}}</span>
         </div>
-        <code class="m-argv">{{range $s.Argv}}<span>{{.}}</span>{{end}}</code>
+        {{with $s.Script}}<div class="script">
+          <div class="script-head">
+            <span class="script-interp">{{.Interpreter}} -c</span>
+            <span class="script-tag">shell body</span>
+          </div>
+          <div class="script-body">
+            <pre class="script-gutter" aria-hidden="true">{{.Gutter}}</pre>
+            <pre class="script-code">{{range .Segments}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>
+          </div>
+          <div class="script-facts">
+            <span class="sf sf-ok">{{len .Facts.Commands}} cmd</span>
+            {{if .Facts.Writes}}<span class="sf sf-write">{{len .Facts.Writes}} write</span>{{end}}
+            {{if .Facts.Substitutions}}<span class="sf sf-unknown">{{.Facts.Substitutions}} subst</span>{{end}}
+            {{if .Facts.HasEval}}<span class="sf sf-unknown">eval</span>{{end}}
+            {{if .Facts.DownloadExec}}<span class="sf sf-warn">downloads + runs</span>{{end}}
+            <span class="sf sf-note">reading aid</span>
+          </div>
+        </div>{{else}}<code class="m-argv">{{range $s.ArgvSegments}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</code>{{end}}
         <div class="m-step-meta">
           <span>{{$s.Timeout}}s</span>
           {{range $s.Grant.Net}}<span class="g g-net">+{{.}}</span>{{end}}
@@ -147,7 +164,7 @@
       </li>
       {{if $s.Checkpoint}}<li class="m-cp"><span>◆</span> pauses after this step — remaining steps need a new response</li>{{end}}{{end}}
     </ol>
-    <p class="m-fine">argv only · no shell string</p>
+    <p class="m-fine">argv steps run as listed · shell bodies shown as written</p>
   </details>
 
   <details class="m-sec">

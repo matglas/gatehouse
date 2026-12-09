@@ -5,6 +5,7 @@ go 1.24.0
 require (
 	github.com/go-webauthn/webauthn v0.15.0
 	gopkg.in/yaml.v3 v3.0.1
+	mvdan.cc/sh/v3 v3.12.0
 )
 
 require (
