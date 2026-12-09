@@ -124,15 +124,26 @@ Thresholds to design around:
   cwd. Every execution response needs a human proof, so these raise friction and
   risk rather than changing the proof requirement. Stay below these when you can.
 
-**6. File it — only after the human says go.**
+**6. File it — only after the human gives an explicit go.**
 
-Before filing, always ask the human for an explicit go-ahead and spell out what
-the runbook will do, e.g. **"Tell me 'go' to submit the gatehouse request to
-restart the example service without the sandbox."** Then stop and wait for that
-reply. Do not file on your own initiative, and do not read an earlier general
-instruction ("fix it", "deploy", "go ahead with the task") as that go-ahead: the
-`go` must be a fresh answer to this specific request. If the human asks for
-changes first, revise the runbook and ask again.
+Ask for the go-ahead with the harness's blocking question tool — OpenCode's
+`question` tool, Claude Code's `AskUserQuestion`, or the equivalent — so the
+human has to take an action and cannot answer in passing. Do not just write a
+chat prompt like "tell me go" and wait for a reply. State what the runbook will
+do in the question and offer a clear **Go** choice plus safe alternatives, for
+example:
+
+> **File this gatehouse request?** Restart `example.service` outside the sandbox
+> (host mode, 2 steps, no grants).
+> **Go — file the request** · **Change the runbook first** · **Cancel**
+
+The go-ahead is the human choosing **Go** in that tool call; it blocks until
+they answer. Do not file on your own initiative, and do not read an earlier
+general instruction ("fix it", "deploy", "go ahead with the task") as the
+go-ahead: the `go` must be a fresh answer to this specific request. If the human
+chooses *Change* or asks for changes first, revise the runbook and ask again
+with the same tool. Only if the harness has no question tool at all may a fresh,
+explicit reply that names this request count as the go-ahead.
 
 ```sh
 gatehouse request .gatehouse/runbook.yml --wait  # reusable project runbook
@@ -192,7 +203,8 @@ denial text into the rationale.
 
 ## Hard rules
 
-- Always ask for an explicit "go" naming the request before you file it; an
+- Always get an explicit "go" naming the request before you file it, using the
+  harness's question tool with a **Go** option (not a plain chat prompt); an
   earlier general instruction is not consent to submit.
 - Never approve, deny, or execute a decision; never submit a decision form.
 - Never scrape a CSRF or login token, log in to the remote UI, or reuse a human
