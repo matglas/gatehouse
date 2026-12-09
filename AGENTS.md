@@ -16,6 +16,32 @@ frozen runbook, file it with `gatehouse request --wait`, and stop at the human
 decision. The skill is the how-to; this file and SECURITY/CONTRIBUTING are the
 project policy.
 
+## Development flow
+
+`main` is review-only. Every change lands through a pull request that the human
+reviews and merges.
+
+- Start on a topic branch: `git switch -c <area>/<short-name>` (for example
+  `ui/pr-flow` or `fix/socket-race`).
+- Sign every commit off: `git commit -s -m "<area>: <summary>"`. See
+  [CONTRIBUTING.md](CONTRIBUTING.md) for the DCO.
+- Push the branch and open the PR with `gh pr create --fill`, or pass
+  `--title`/`--body` when `--fill` would be vague. The template in
+  `.github/pull_request_template.md` is the description skeleton; fill in the
+  testing and security-impact sections honestly.
+- Never push to `main`, never force-push a branch you do not own, and never
+  merge, close, or reopen a PR. Merging is the human's decision even when CI is
+  green and the review is approved. No `gh pr merge`.
+- Repository settings (merge strategy, branch protection, rulesets, secrets,
+  collaborators) are human decisions. Ask before running `gh api` or `gh repo
+  edit` against them.
+- Use `git fetch origin` and rebase your own branch when `main` moves. Do not
+  rebase or force-push another contributor's branch.
+- Enable the local guard once per clone: `git config core.hooksPath .githooks`.
+  It refuses pushes to `main` before they leave the machine.
+- CI (`.github/workflows/ci.yml`) runs on every PR. A red PR is not ready for
+  review.
+
 ## Hard approval policy for agents
 
 - An agent may **file requests** (`gatehouse request`, `reply`, `cancel` its own
