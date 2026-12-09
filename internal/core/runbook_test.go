@@ -84,6 +84,13 @@ steps:
 `
 
 func TestParseAndNormalizeYAML(t *testing.T) {
+	// The fixture expands "~" into the argv that InvocationHash hashes, so pin
+	// Home to a fixed path. Leaking the real user home made the golden hashes
+	// host-dependent: they matched on macOS and failed on Linux CI.
+	oldHome := Home
+	Home = "/home/testuser"
+	defer func() { Home = oldHome }()
+
 	norm := mustParseNormalize(t, yamlDoc, "/tmp", "test")
 
 	if norm.Summary != "demo run" || norm.Rationale != "because" {
@@ -133,9 +140,11 @@ func TestParseAndNormalizeYAML(t *testing.T) {
 		t.Errorf("union = %+v", summary.Union)
 	}
 
-	// TypeScript-produced hashes for this exact document.
+	// Pinned hashes for this exact document with Home = /home/testuser. They are
+	// host-independent because the test pins Home above; the earlier values were
+	// generated with a real macOS home and never matched Linux CI.
 	const wantRB = "bcc469970de3baf2526727aba2b4c589e9b3c13f3d5e3ec2289f30c48ec0bdf8"
-	const wantInv = "828c82eb185a88fda5eb66de8d0eb4266646cf1ec8ab8b92c191e995220b6323"
+	const wantInv = "0f5c15c0114c95554c41cebbd7e6a247f2a672cf6b95944076018ec958f358a0"
 	const wantInvFull = "054094c2188b8a711a02b80ebbbe7888065d034e706acb1ee9ed2086d4ca673d"
 	doc, _ := ParseDoc(yamlDoc)
 	if got := RunbookHash(doc); got != wantRB {
