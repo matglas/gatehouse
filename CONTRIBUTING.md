@@ -45,7 +45,7 @@ make build
 `~/.local/state/gatehouse`, the live service, or port 4137. If a test needs a
 sandbox, it uses `GATEHOUSE_STATE` and `PORT=0` with a temporary directory.
 
-For the CI-equivalent macOS check:
+For the macOS check (run locally; CI only covers Linux):
 
 ```sh
 make build

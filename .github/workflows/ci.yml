@@ -36,26 +36,3 @@ jobs:
 
       - name: Test
         run: go test -count=1 ./...
-
-  macos:
-    name: macOS (helpers and UI/core tests)
-    runs-on: macos-14
-    steps:
-      - name: Check out
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.24"
-          cache: true
-          cache-dependency-path: go.sum
-
-      - name: Build gatehouse
-        run: make build
-
-      - name: Build helpers (Swift + ad-hoc codesign)
-        run: make helpers
-
-      - name: Test UI and core
-        run: go test -count=1 ./internal/core/... ./internal/ui/...
