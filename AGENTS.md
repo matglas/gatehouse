@@ -37,8 +37,10 @@ reviews and merges.
   edit` against them.
 - Use `git fetch origin` and rebase your own branch when `main` moves. Do not
   rebase or force-push another contributor's branch.
-- Enable the local guard once per clone: `git config core.hooksPath .githooks`.
-  It refuses pushes to `main` before they leave the machine.
+- Install the local guard once per clone with `make hooks`. beads owns
+  `core.hooksPath`, so the script chains `.githooks/pre-push` into the existing
+  beads pre-push shim instead of replacing it. It refuses pushes to `main`
+  before they leave the machine.
 - CI (`.github/workflows/ci.yml`) runs on every PR. A red PR is not ready for
   review.
 
