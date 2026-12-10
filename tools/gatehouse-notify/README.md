@@ -105,7 +105,9 @@ bin/gatehouse-notify --interval 750ms
 
 If several approvals arrive together, the newest card is shown and the footer
 counts how many are waiting. Closing a card with **Later** clears the batch; a
-new approval brings the window back.
+new approval brings the window back. A card also clears itself when its request
+stops waiting: once you approve it and the run starts, the popup gets out of the
+way without a click, and the next queued request (if any) takes over.
 
 Keys: **Enter** opens the current request, **Esc** dismisses the card, and
 **Cmd-Q** (Ctrl-Q on Windows/Linux) quits the notifier while a card is visible.

@@ -3,7 +3,9 @@
 //! centered, always-on-top card when a request starts waiting on a human.
 //!
 //! Clicking the card opens that request in the browser. The card borrows the
-//! gatehouse palette and type so it reads as part of the same tool.
+//! gatehouse palette and type so it reads as part of the same tool. A card also
+//! clears itself when its request stops waiting, for example once it is
+//! approved and the run is underway.
 //!
 //! ```sh
 //! cargo run                       # poll http://127.0.0.1:4137
@@ -313,21 +315,46 @@ impl State {
         let first = !self.baseline;
         self.baseline = true;
 
+        // The snapshot lists every waiting request unless it hit its cap. Only
+        // a complete list proves that an absent request stopped waiting.
+        let complete = snapshot.waiting <= snapshot.requests.len();
+        let mut active = HashSet::new();
         let mut fresh = Vec::new();
         for approval in &snapshot.requests {
             if approval.id.is_empty() {
                 continue;
             }
+            active.insert(approval.id.clone());
             let key = format!("{}:{}", approval.id, approval.state);
             if self.seen.insert(key) {
                 fresh.push(approval.clone());
             }
         }
 
+        // Approving a request starts its run, and a running request no longer
+        // waits on a human, so it drops out of the snapshot. Clear its card
+        // (and any queued card that left the inbox) without waiting for a
+        // click, and let the next waiting request take the window.
+        let mut resolved = false;
+        if complete {
+            if self
+                .current
+                .as_ref()
+                .is_some_and(|current| !active.contains(&current.id))
+            {
+                self.current = None;
+                self.open_error = None;
+                resolved = true;
+            }
+            let queued = self.queue.len();
+            self.queue.retain(|approval| active.contains(&approval.id));
+            resolved |= self.queue.len() != queued;
+        }
+
         // The first answer is the baseline unless the user asked otherwise:
         // otherwise opening the notifier would alert for yesterday's inbox.
         if first && !self.cfg.notify_existing {
-            return had_error || waiting_changed;
+            return had_error || waiting_changed || resolved;
         }
         let raised = !fresh.is_empty();
         // If the request already on the card changed state (for example a reply
@@ -340,10 +367,10 @@ impl State {
             self.open_error = None;
         }
         self.queue.extend(fresh);
-        if self.current.is_none() && !self.queue.is_empty() {
+        if self.current.is_none() {
             self.advance();
         }
-        had_error || waiting_changed || raised
+        had_error || waiting_changed || raised || resolved
     }
 
     fn take_error(&mut self, error: String) -> bool {
@@ -1235,6 +1262,97 @@ mod tests {
             state.current.as_ref().map(|a| a.state.as_str()),
             Some("needs_you"),
             "the same id in a new actionable state replaces the card in place"
+        );
+    }
+
+    #[test]
+    fn an_approved_request_takes_its_card_away() {
+        let mut state = State::new(Config::default(), None);
+        state.take_snapshot(Snapshot::default());
+        state.take_snapshot(Snapshot {
+            waiting: 1,
+            newest: Some("GH-d".into()),
+            requests: vec![Approval {
+                id: "GH-d".into(),
+                ..demo_approval()
+            }],
+        });
+        assert_eq!(state.current.as_ref().map(|a| a.id.as_str()), Some("GH-d"));
+        assert!(state.shown, "the card asks the window to show");
+
+        // Approval moves the request to approved/running, which drops it out of
+        // the waiting snapshot entirely.
+        assert!(state.take_snapshot(Snapshot::default()));
+        assert!(
+            state.current.is_none(),
+            "the card follows the request out of the inbox"
+        );
+        assert!(!state.shown, "the window hides without a click");
+    }
+
+    #[test]
+    fn a_queued_request_that_stops_waiting_is_dropped() {
+        let mut state = State::new(Config::default(), None);
+        state.take_snapshot(Snapshot::default());
+        let current = Approval {
+            id: "GH-e".into(),
+            ..demo_approval()
+        };
+        let queued = Approval {
+            id: "GH-f".into(),
+            ..demo_approval()
+        };
+        state.take_snapshot(Snapshot {
+            waiting: 2,
+            newest: Some(current.id.clone()),
+            requests: vec![current.clone(), queued],
+        });
+        assert_eq!(state.current.as_ref().map(|a| a.id.as_str()), Some("GH-e"));
+        assert_eq!(state.queue.len(), 1);
+
+        // The queued request is approved before the human gets to it.
+        state.take_snapshot(Snapshot {
+            waiting: 1,
+            newest: Some(current.id.clone()),
+            requests: vec![current],
+        });
+        assert!(
+            state.queue.is_empty(),
+            "the approved request leaves the queue"
+        );
+        assert_eq!(state.current.as_ref().map(|a| a.id.as_str()), Some("GH-e"));
+    }
+
+    #[test]
+    fn a_capped_snapshot_does_not_dismiss_uncertain_cards() {
+        let mut state = State::new(Config::default(), None);
+        state.take_snapshot(Snapshot::default());
+        state.take_snapshot(Snapshot {
+            waiting: 1,
+            newest: Some("GH-g".into()),
+            requests: vec![Approval {
+                id: "GH-g".into(),
+                ..demo_approval()
+            }],
+        });
+
+        // 21 waiting but the list is capped at 20, so the current card may
+        // simply be past the cap. Absence is not proof it was approved.
+        let many: Vec<Approval> = (0..20)
+            .map(|i| Approval {
+                id: format!("GH-cap-{i}"),
+                ..demo_approval()
+            })
+            .collect();
+        state.take_snapshot(Snapshot {
+            waiting: 21,
+            newest: Some("GH-cap-0".into()),
+            requests: many,
+        });
+        assert_eq!(
+            state.current.as_ref().map(|a| a.id.as_str()),
+            Some("GH-g"),
+            "an incomplete snapshot leaves the card alone"
         );
     }
 
