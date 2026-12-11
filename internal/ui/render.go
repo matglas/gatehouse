@@ -140,6 +140,12 @@ type pageData struct {
 	// Tools is the castle switcher: static links, never a proxy.
 	Tools []toolLink
 
+	// nono host approvals. These are not runbook requests: they never enter the
+	// inbox, the store, or the executor.
+	NonoWaiting   int
+	NonoApprovals []nonoApprovalView
+	NonoSocket    string
+
 	// Login page fields.
 	LoginDisabled bool
 	LoginError    string
@@ -574,6 +580,8 @@ func (s *Server) basePage(r *http.Request, title, active, csp string) pageData {
 		LoggedIn:          s.hasRemoteSession(r),
 		Remote:            remote,
 		Tools:             loadTools(remote),
+		NonoWaiting:       s.approvals.Count(),
+		NonoSocket:        s.approvalSocket,
 		SetupCodePath:     core.HomeShort(s.store.Paths().SetupCode),
 		TouchKeyPath:      core.HomeShort(s.store.Paths().TouchKey),
 		PassphrasePath:    core.HomeShort(s.store.Paths().Passphrase),

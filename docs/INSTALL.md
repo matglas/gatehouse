@@ -88,6 +88,7 @@ installed helper with `gatehouse-touch enroll --rotate` after moving.
 gatehouse serve
 # HTTP   http://127.0.0.1:4137
 # socket ~/.local/state/gatehouse/ui.sock
+# nono   ~/.local/state/gatehouse/nono (host approvals, mode 0600)
 # executor running (single supervised process)
 # execution approvals use a verified proof: Touch ID or passphrase locally,
 # or the shared passphrase per approval from a remote session
@@ -299,6 +300,7 @@ restart.
 |---|---|---|---|
 | `GATEHOUSE_STATE` | `~/.local/state/gatehouse` | serve, CLI | State root. Must match. |
 | `GATEHOUSE_SOCKET` | `$GATEHOUSE_STATE/ui.sock` | serve, CLI | Unix socket path. Must match. |
+| `GATEHOUSE_NONO_APPROVAL_SOCKET` | `$GATEHOUSE_STATE/nono`, or `nono` beside an overridden `GATEHOUSE_SOCKET` | serve, nono | HTTP-over-Unix-socket endpoint for nono's unsigned host approvals. The sandbox must never be granted this path. |
 | `GATEHOUSE_PROFILE` | `default` | serve | nono profile for `sandboxed` steps and profile-sha preconditions. |
 | `PORT` | `4137` | serve | HTTP listen port. |
 | `HOST` | `127.0.0.1` | serve | HTTP bind address or a comma/space-separated list of addresses. Every address uses `PORT`. A non-loopback-only list also opens a loopback listener on the same port. List a wildcard alone. |
@@ -363,6 +365,7 @@ Default root: `~/.local/state/gatehouse` (owner-only directories).
 
 ```
 ui.sock                         Unix socket, mode 0600
+nono                            Unix socket for nono host approvals, mode 0600
 config.json                     saved host, port, default profile, and native popup setting, mode 0600
 requests/GH-####.json           normalized request record
 runbooks/<sha256>.txt           frozen raw runbook bytes, written once
@@ -439,6 +442,11 @@ Do not grant the agent the whole state root. It contains decisions, the journal,
 and the supervisor's token table (`tokens/`, not `agent-tokens/`). Session
 scoping is enforced by the token over the socket, so the filesystem grant should
 stay narrow.
+
+The nono approval socket is a separate path (`$GATEHOUSE_STATE/nono` by default).
+It is for nono's supervisor, not for the sandboxed agent: do not add it to the
+agent profile's `unix_socket` grants and do not grant write access to the state
+root. See [NONO-APPROVALS.md](NONO-APPROVALS.md).
 
 Merge this into the agent profile's existing `filesystem` and `environment`
 objects (concept only; do not copy over the installed profile wholesale):

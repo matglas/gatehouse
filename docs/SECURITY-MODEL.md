@@ -101,6 +101,7 @@ described in [RESPONSES.md](RESPONSES.md).
 | S9 | Provenance is stamped from inherited environment and `NONO_CAP_FILE`; v1 records it but does not independently verify it. |
 | S10 | Execution verbs require a verified human-presence proof; dev mode is an explicit, loopback-only exception. |
 | S11 | Decision and reply POSTs require a per-server CSRF token; CSRF is not authentication. |
+| S12 | nono host approvals are loopback-only, have no execution path, and grant one host/port for at most one nono session. |
 
 ## 5. Authentication, proof, and authorization
 
@@ -137,6 +138,19 @@ Loopback (`localhost`, `127.0.0.1`, `::1`) is unauthenticated. The trust boundar
 is the Unix user. Any same-user process can load the UI, but execution still
 requires a human-presence proof. Gating is based on the actual socket peer, never
 on `Host` or forwarded headers.
+
+### nono host approvals
+
+`serve` opens a second Unix socket (`$GATEHOUSE_STATE/nono`, mode `0600`) for
+nono's unsigned approval-webhook v1. Only `network` host requests are decided.
+The human clicks **Allow once**, **Always allow (this session)**, or **Deny** on
+the loopback `/nono` page. There is no execution path and no proof ceremony: the
+grant is one host and port for one connection, or for the rest of the nono proxy
+session. The socket belongs to nono's supervisor; the agent profile must not
+grant it. Because loopback is unauthenticated, a sandbox that can reach the UI
+port could scrape the CSRF token and approve its own host requests, so keep the
+agent's network blocked. Every decision is journaled as `nono.approval.*`; the
+native popup only opens the page and never submits a decision.
 
 ### Remote login
 

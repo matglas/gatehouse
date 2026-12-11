@@ -25,6 +25,7 @@ import (
 
 	"github.com/matglas/gatehouse/internal/config"
 	"github.com/matglas/gatehouse/internal/core"
+	"github.com/matglas/gatehouse/internal/nonoapproval"
 )
 
 // Config controls the HTTP and socket listeners.
@@ -38,6 +39,10 @@ type Config struct {
 	Port       int
 	User       string
 	SocketPath string
+	// ApprovalSocketPath is the HTTP-over-Unix-socket endpoint nono posts
+	// host approvals to. Empty falls back to GATEHOUSE_NONO_APPROVAL_SOCKET,
+	// then "nono" beside SocketPath.
+	ApprovalSocketPath string
 	// HelperDir is where the local proof helpers (gatehouse-touch,
 	// gatehouse-passphrase) live. Empty falls back to GATEHOUSE_HELPER_DIR,
 	// then the directory of the running executable.
@@ -85,10 +90,12 @@ type runState struct {
 
 	serveErr chan error
 
-	servers  []*http.Server
-	socketLn net.Listener
-	addr     string
-	addrs    []string
+	servers      []*http.Server
+	socketLn     net.Listener
+	approvalLn   net.Listener
+	approvalPath string
+	addr         string
+	addrs        []string
 
 	stopping bool
 	stopped  bool
@@ -109,6 +116,12 @@ type Server struct {
 	store *core.Store
 	cfg   Config
 	csrf  string
+
+	// approvals holds nono's live host-approval requests. The Unix-socket
+	// webhook and the loopback page share it; it never touches the runbook
+	// store or the executor.
+	approvals      *nonoapproval.Manager
+	approvalSocket string
 
 	// The listen address is mutable: the loopback-only /config page may change
 	// it. Dev, User, SocketPath, and HelperDir are fixed for the process.
@@ -213,6 +226,14 @@ func New(store *core.Store, cfg Config) *Server {
 	if cfg.SocketPath == "" {
 		cfg.SocketPath = core.Socket
 	}
+	if cfg.ApprovalSocketPath == "" {
+		cfg.ApprovalSocketPath = os.Getenv("GATEHOUSE_NONO_APPROVAL_SOCKET")
+	}
+	if cfg.ApprovalSocketPath == "" {
+		// Keep the name short: macOS caps sun_path at 104 bytes and the state
+		// directory under a per-test temp dir is already long.
+		cfg.ApprovalSocketPath = filepath.Join(filepath.Dir(cfg.SocketPath), "nono")
+	}
 	if cfg.HelperDir == "" {
 		cfg.HelperDir = os.Getenv("GATEHOUSE_HELPER_DIR")
 	}
@@ -228,6 +249,8 @@ func New(store *core.Store, cfg Config) *Server {
 		store:          store,
 		cfg:            cfg,
 		csrf:           newCSRFToken(),
+		approvals:      nonoapproval.New(),
+		approvalSocket: cfg.ApprovalSocketPath,
 		hosts:          cfg.Hosts,
 		port:           cfg.Port,
 		cur:            newRunState(),
@@ -276,6 +299,10 @@ func (s *Server) Addrs() []string {
 
 // SocketPath is the Unix socket the RPC listener uses.
 func (s *Server) SocketPath() string { return s.cfg.SocketPath }
+
+// ApprovalSocketPath is the HTTP-over-Unix-socket endpoint nono posts host
+// approvals to.
+func (s *Server) ApprovalSocketPath() string { return s.approvalSocket }
 
 // listenHosts returns the current listen host list and port.
 func (s *Server) listenHosts() ([]string, int) {
@@ -552,8 +579,36 @@ func (s *Server) start(st *runState) error {
 	if _, err := s.ensurePassphraseSetupCode(); err != nil {
 		log.Printf("gatehouse: passphrase setup code: %v", err)
 	}
+	if err := s.startApprovalSocket(st); err != nil {
+		return err
+	}
 	go s.expireLoop(st)
 	st.readyOnce.Do(func() { close(st.ready) })
+	return nil
+}
+
+// startApprovalSocket binds the HTTP-over-Unix-socket listener nono uses as
+// its approval backend. It is separate from the RPC socket on purpose: the
+// sandbox is granted the RPC socket, never this one.
+func (s *Server) startApprovalSocket(st *runState) error {
+	ln, err := listenUnixSocket(s.approvalSocket)
+	if err != nil {
+		return fmt.Errorf("ui: nono approval socket %s: %w", s.approvalSocket, err)
+	}
+	if !s.stateLive(st) {
+		_ = ln.Close()
+		_ = os.Remove(s.approvalSocket)
+		return errRunStopped
+	}
+	s.mu.Lock()
+	st.approvalLn = ln
+	st.approvalPath = s.approvalSocket
+	s.mu.Unlock()
+	if !s.addServerHandler(st, ln, s.approvalHandler()) {
+		_ = ln.Close()
+		_ = os.Remove(s.approvalSocket)
+		return errRunStopped
+	}
 	return nil
 }
 
@@ -607,8 +662,12 @@ func (s *Server) bindFallback(failedHosts []string, failedPort int) ([]net.Liste
 }
 
 func (s *Server) addServer(st *runState, ln net.Listener) bool {
+	return s.addServerHandler(st, ln, s.handler())
+}
+
+func (s *Server) addServerHandler(st *runState, ln net.Listener, handler http.Handler) bool {
 	srv := &http.Server{
-		Handler:           s.handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	s.mu.Lock()
@@ -644,7 +703,15 @@ func (s *Server) stop(st *runState, ctx context.Context) error {
 	st.servers = nil
 	sock := st.socketLn
 	st.socketLn = nil
+	approval := st.approvalLn
+	approvalPath := st.approvalPath
+	st.approvalLn = nil
+	st.approvalPath = ""
 	s.mu.Unlock()
+
+	// Release webhook handlers first: each one is blocked waiting for a human,
+	// and Shutdown would otherwise wait its full grace period for them.
+	s.approvals.CancelAll()
 
 	var firstErr error
 	for _, srv := range servers {
@@ -658,6 +725,12 @@ func (s *Server) stop(st *runState, ctx context.Context) error {
 		// bind can mean another serve owns the path; never delete that one.
 		if path := s.cfg.SocketPath; path != "" {
 			_ = os.Remove(path)
+		}
+	}
+	if approval != nil {
+		_ = approval.Close()
+		if approvalPath != "" {
+			_ = os.Remove(approvalPath)
 		}
 	}
 	st.doneOnce.Do(func() { close(st.done) })
@@ -690,7 +763,12 @@ func (s *Server) expireLoop(st *runState) {
 }
 
 func (s *Server) listenSocket() (net.Listener, error) {
-	path := s.cfg.SocketPath
+	return listenUnixSocket(s.cfg.SocketPath)
+}
+
+// listenUnixSocket binds a 0600 Unix listener and refuses to steal a live
+// socket owned by another process.
+func listenUnixSocket(path string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -700,7 +778,7 @@ func (s *Server) listenSocket() (net.Listener, error) {
 		conn, dialErr := net.DialTimeout("unix", path, 250*time.Millisecond)
 		if dialErr == nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("gatehouse UI is already listening at %s", path)
+			return nil, fmt.Errorf("gatehouse is already listening at %s", path)
 		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return nil, err
@@ -804,6 +882,30 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if path == "/inbox/notify" {
 		s.handleInboxNotify(w, r)
 		return
+	}
+
+	// nono host approvals are a local-only surface: the webhook arrives on a
+	// separate Unix socket, and the human decides here on loopback. A remote
+	// session is redirected to the localhost origin rather than allowed to
+	// click; no password is involved because there is no remote path at all.
+	if path == "/nono" {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !isLocalAddr(remoteIP(r)) {
+			s.renderNonoLocalhost(w, r)
+			return
+		}
+		s.renderNono(w, r, flash)
+		return
+	}
+	if r.Method == http.MethodPost {
+		if id, ok := strings.CutPrefix(path, "/nono/"); ok && id != "" && !strings.Contains(id, "/") {
+			s.handleNonoDecide(w, r, id)
+			return
+		}
 	}
 
 	if path == "/setup" {

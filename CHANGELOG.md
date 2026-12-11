@@ -8,6 +8,13 @@ All notable changes to gatehouse are documented here. The format follows
 
 ### Added
 
+- nono host approvals on localhost: `serve` now listens on a second Unix
+  socket (`$GATEHOUSE_STATE/nono`, mode `0600`) for nono's unsigned
+  approval-webhook v1. Network host requests appear on `/nono` and in the
+  native popup with **Allow once**, **Always allow (this session)**, and
+  **Deny**. The decision grants one host and port, never execution, and needs
+  no password or Touch ID. Only `network` requests are decided; other
+  capability types are denied. See [docs/NONO-APPROVALS.md](docs/NONO-APPROVALS.md).
 - `gatehouse service restart [--dry-run] [--force]`: restart the launchd job
   from outside the job (`kickstart -k`, or bootstrap/enable when unloaded), wait
   up to 5s for the new pid, and warn when launchd runs a different binary than

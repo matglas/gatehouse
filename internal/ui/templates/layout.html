@@ -31,6 +31,7 @@
   </div>
   <nav class="navs">
     <a class="nav {{if eq .Active "inbox"}}on{{end}}" href="/">Inbox<span class="nav-n">{{.Waiting}}</span></a>
+    {{if not .Remote}}<a class="nav {{if eq .Active "nono"}}on{{end}}" href="/nono" title="nono host approvals">Hosts{{if .NonoWaiting}}<span class="nav-n">{{.NonoWaiting}}</span>{{end}}</a>{{end}}
     <a class="nav {{if eq .Active "audit"}}on{{end}}" href="/audit">Audit</a>
     <span class="nav off">Runbooks<span class="nav-n">v2</span></span>
     {{if not .Remote}}<a class="nav {{if eq .Active "config"}}on{{end}}" href="/config">Config</a>{{end}}
