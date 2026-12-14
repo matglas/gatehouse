@@ -1,0 +1,42 @@
+{{define "nono.html"}}{{template "head" .}}{{template "topbar" .}}
+<section class="page-head">
+  <div>
+    <h1>nono host approvals</h1>
+    <p class="sub">{{if .NonoWaiting}}{{.NonoWaiting}} waiting · decide on localhost{{else}}nothing waiting{{end}}</p>
+  </div>
+  <div class="head-note">network only · no password · deny by default</div>
+</section>
+
+{{if not .NonoWaiting}}
+<div class="card">
+  <h2>Nothing waiting</h2>
+  <p class="fine">When a nono-sandboxed process asks to reach a host outside its allowlist, the request appears here. Each one expires on nono's own clock, usually within a minute.</p>
+  <p class="fine">Point nono at this backend with <span class="mono">network.approval_backends</span> and the Unix socket <span class="mono">unix://{{.NonoSocket}}</span>. The page needs no password because it is loopback-only and the request executes nothing.</p>
+</div>
+{{else}}
+{{range .NonoApprovals}}
+<div class="card">
+  <div class="card-head">
+    <h2 class="mono">{{.Target}}</h2>
+    <span class="tag">expires in {{.ExpiresIn}}</span>
+  </div>
+  <p class="lead">A sandboxed process wants to connect to <span class="mono">{{.Target}}</span>{{if .Protocol}} over {{.Protocol}}{{end}}.</p>
+  <dl class="kvlist">
+    {{if .Session}}<div class="kv"><dt>nono session</dt><dd class="mono">{{.Session}}</dd></div>{{end}}
+    {{if .Backend}}<div class="kv"><dt>backend</dt><dd class="mono">{{.Backend}}</dd></div>{{end}}
+    {{if .Reason}}<div class="kv"><dt>reason</dt><dd>{{.Reason}}</dd></div>{{end}}
+    <div class="kv"><dt>requested</dt><dd>{{ago .Received}}</dd></div>
+  </dl>
+  <form method="post" action="/nono/{{.ID}}">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <button class="btn primary" name="action" value="once" type="submit">Allow once</button>
+    <div class="btn-row">
+      <button class="btn" name="action" value="session" type="submit">Always allow · this session</button>
+      <button class="btn ghost danger-text" name="action" value="deny" type="submit">Deny</button>
+    </div>
+    <p class="fine">Allow once authorizes this connection only. Always allow covers the same host and port for the rest of this nono session. Nothing else is granted.</p>
+  </form>
+</div>
+{{end}}
+{{end}}
+{{template "foot" .}}{{end}}

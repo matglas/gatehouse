@@ -234,6 +234,7 @@ func serve(args []string) int {
 		fmt.Fprintf(os.Stdout, "           + http://%s\n", displayAddr(addr))
 	}
 	fmt.Fprintf(os.Stdout, "socket → %s\n", uiServer.SocketPath())
+	fmt.Fprintf(os.Stdout, "nono approvals → %s (host approvals, no proof)\n", uiServer.ApprovalSocketPath())
 	fmt.Fprintln(os.Stdout, "executor → running (single supervised process)")
 	if settings.Notify {
 		fmt.Fprintf(os.Stdout, "notifier → %s\n", notifierComp.Detail())

@@ -1,0 +1,8 @@
+{{define "nono_localhost.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="card">
+  <h2>Open this on localhost</h2>
+  <p class="fine">{{.Message}}</p>
+  <p><a class="btn primary" href="{{.Link}}">{{.Link}}</a></p>
+  <p class="fine">The pending request is unchanged. A remote session cannot approve or deny it.</p>
+</div>
+{{template "foot" .}}{{end}}

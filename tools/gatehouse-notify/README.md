@@ -1,7 +1,9 @@
 # gatehouse-notify
 
 A small native popup that tells you when gatehouse has a new request waiting on
-you. It is built with [Rune], Anomaly's GPU-rendered Rust UI framework, and uses
+you. It shows runbook requests and live nono network host approvals in the same
+card stream; host cards are marked `nono host` and open the loopback `/nono`
+page. It is built with [Rune], Anomaly's GPU-rendered Rust UI framework, and uses
 the same palette, type, badges, and buttons as the gatehouse review UI.
 
 <p align="center">
@@ -117,8 +119,10 @@ Run it from a terminal so Ctrl-C is always available as well.
 
 - `internal/ui/notify.go` adds the read-only `GET /inbox/notify` endpoint. It
   returns the waiting count and the newest actionable requests (id, state,
-  summary, agent, pane, mode, timestamps, risk, step count, path). It returns no
-  argv, rationale, thread, or output.
+  kind, summary, agent, pane, mode, timestamps, risk, step count, path). It
+  returns no argv, rationale, thread, or output. Live nono host approvals are
+  included for loopback pollers with `kind: "nono"` and `path: "/nono"`; the
+  card opens the localhost decision page.
 - A background thread in the notifier fetches that JSON with a four-second
   timeout and wakes the Rune event loop. The UI thread decides what is new,
   queues it, and shows or hides the native window.

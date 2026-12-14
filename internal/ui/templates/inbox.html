@@ -7,6 +7,8 @@
   <div class="head-note">deny by default · approvals are single-use and expire in 15m</div>
 </section>
 
+{{if and .NonoWaiting (not .Remote)}}<div class="banner info"><strong>{{.NonoWaiting}} nono host approval{{if ne .NonoWaiting 1}}s{{end}} waiting.</strong> {{if eq .NonoWaiting 1}}A sandboxed process wants to reach a host outside its allowlist.{{else}}Sandboxed processes want to reach hosts outside their allowlist.{{end}} <a href="/nono">Review on localhost</a> — allow once or for the session, no password.</div>{{end}}
+
 <div class="filters">
   {{range .Filters}}<a class="filter {{if .On}}on{{end}}" href="/?f={{.ID}}">{{.Label}}<span>{{.Count}}</span></a>{{end}}
 </div>

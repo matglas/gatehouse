@@ -215,11 +215,24 @@ It raises a centered card when a request starts waiting. See
 is not part of `make build` or `make test`; `make install` installs it when it
 has been built.
 
+### nono host approvals
+
+`serve` also opens a second Unix socket, `$GATEHOUSE_STATE/nono` (mode `0600`),
+for nono's unsigned approval-webhook v1. A `nono run` profile that sends network
+host approvals there gets a localhost `/nono` page and a native-popup card with
+**Allow once**, **Always allow (this session)**, and **Deny**. No password or
+Touch ID is involved: the decision grants one host and port for one connection
+or one nono session, and never executes anything. Configure the profile's
+`network.approval_backends` with `unix://$GATEHOUSE_STATE/nono`. See
+[docs/NONO-APPROVALS.md](docs/NONO-APPROVALS.md). Keep this socket out of the
+sandbox's grants.
+
 ## Docs
 
 | Document | Contents |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Build, environment, state, nono grants, exit codes |
+| [docs/NONO-APPROVALS.md](docs/NONO-APPROVALS.md) | Approve nono network host requests on localhost, once or for the session |
 | [docs/ONBOARDING.md](docs/ONBOARDING.md) | First-run `/setup`, the shared passphrase, remote access |
 | [docs/SERVICE.md](docs/SERVICE.md) | Start `serve` at login with a macOS LaunchAgent |
 | [docs/CASTLE.md](docs/CASTLE.md) | The logo switcher: `tools.json`, link rules, remote filtering |

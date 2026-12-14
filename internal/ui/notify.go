@@ -2,8 +2,10 @@ package ui
 
 import (
 	"net/http"
+	"sort"
 
 	"github.com/matglas/gatehouse/internal/core"
+	"github.com/matglas/gatehouse/internal/nonoapproval"
 )
 
 // notifyLimit bounds the JSON snapshot a polling notifier reads. The inbox can
@@ -14,8 +16,11 @@ const notifyLimit = 20
 // notifier needs to raise a card. It deliberately carries no rationale, argv,
 // thread, or result: a notification says what is waiting, not how to approve.
 type notifyRequest struct {
-	ID      string        `json:"id"`
-	State   core.State    `json:"state"`
+	ID    string     `json:"id"`
+	State core.State `json:"state"`
+	// Kind is empty for a runbook request and "nono" for a live host
+	// approval. The popup uses it to avoid rendering a runbook step count.
+	Kind    string        `json:"kind,omitempty"`
 	Summary string        `json:"summary"`
 	Agent   string        `json:"agent"`
 	Pane    string        `json:"pane"`
@@ -48,21 +53,14 @@ func (s *Server) handleInboxNotify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	views := s.store.Views()
-	snapshot := notifySnapshot{Requests: []notifyRequest{}}
+	all := make([]notifyRequest, 0, len(views))
 	for _, view := range views {
 		// openState is the same set the inbox renders as needing attention:
 		// needs_you, needs_info, paused, and drifted.
 		if !openState(view.State) {
 			continue
 		}
-		snapshot.Waiting++
-		if snapshot.Newest == "" {
-			snapshot.Newest = view.ID
-		}
-		if len(snapshot.Requests) >= notifyLimit {
-			continue
-		}
-		snapshot.Requests = append(snapshot.Requests, notifyRequest{
+		all = append(all, notifyRequest{
 			ID:      view.ID,
 			State:   view.State,
 			Summary: view.Summary,
@@ -76,5 +74,45 @@ func (s *Server) handleInboxNotify(w http.ResponseWriter, r *http.Request) {
 			Path:    "/r/" + view.ID,
 		})
 	}
+
+	// Host approvals are a local-only surface. A remote poller still gets the
+	// runbook inbox, but never a host target it could not decide.
+	if isLocalAddr(remoteIP(r)) {
+		for _, req := range s.approvals.Pending() {
+			all = append(all, nonoNotifyRequest(req))
+		}
+	}
+
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Created > all[j].Created })
+	snapshot := notifySnapshot{Waiting: len(all), Requests: []notifyRequest{}}
+	if len(all) > 0 {
+		snapshot.Newest = all[0].ID
+	}
+	if len(all) > notifyLimit {
+		all = all[:notifyLimit]
+	}
+	snapshot.Requests = all
 	writeJSONResponse(w, http.StatusOK, snapshot)
+}
+
+// nonoNotifyRequest is the popup's view of one live host approval. It carries
+// no argv, path, or credential: the popup only says which host is asking.
+func nonoNotifyRequest(req nonoapproval.Request) notifyRequest {
+	pane := req.SessionID
+	if len(pane) > 32 {
+		pane = pane[:32]
+	}
+	return notifyRequest{
+		ID:      "nono-" + req.RequestID,
+		Kind:    "nono",
+		State:   core.StateNeedsYou,
+		Summary: "Allow network to " + req.TargetURL() + "?",
+		Agent:   "nono",
+		Pane:    pane,
+		Created: req.Received.UnixMilli(),
+		Updated: req.Received.UnixMilli(),
+		Risk:    core.Risk{Network: true},
+		Steps:   0,
+		Path:    "/nono",
+	}
 }

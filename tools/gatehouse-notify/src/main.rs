@@ -171,6 +171,8 @@ struct Risk {
 struct Approval {
     id: String,
     state: String,
+    /// Empty for a runbook request, `nono` for a live host approval.
+    kind: String,
     summary: String,
     agent: String,
     pane: String,
@@ -656,6 +658,14 @@ fn approval_card(p: &Palette, approval: &Approval, waiting: usize, error: Option
             .color(p.red)
             .nowrap()
             .w_full(),
+        None if approval.kind == "nono" => text(if waiting > 1 {
+            format!("{waiting} waiting on you · host approvals, no password")
+        } else {
+            "host approval · open to allow once or for the session".to_string()
+        })
+        .font(font(10.5, 400.0))
+        .color(p.dim)
+        .w_full(),
         None => text(if waiting > 1 {
             format!("{waiting} waiting on you · single-use approvals")
         } else {
@@ -839,6 +849,9 @@ fn badge(p: &Palette, state: &str) -> El {
 fn chips(p: &Palette, approval: &Approval) -> El {
     let mut chips = row().w_full().gap(5.0).flex_wrap();
 
+    if approval.kind == "nono" {
+        chips = chips.child(chip(p, "nono host", Kind::Net));
+    }
     if approval.mode == "host" {
         chips = chips.child(chip(p, "outside nono", Kind::Danger));
     }
@@ -869,15 +882,18 @@ fn chips(p: &Palette, approval: &Approval) -> El {
             Kind::Ghost,
         ));
     }
-    chips.child(chip(
-        p,
-        &format!(
-            "{} step{}",
-            approval.steps,
-            if approval.steps == 1 { "" } else { "s" }
-        ),
-        Kind::Ghost,
-    ))
+    if approval.kind != "nono" {
+        chips = chips.child(chip(
+            p,
+            &format!(
+                "{} step{}",
+                approval.steps,
+                if approval.steps == 1 { "" } else { "s" }
+            ),
+            Kind::Ghost,
+        ));
+    }
+    chips
 }
 
 enum Kind {
@@ -936,6 +952,7 @@ fn demo_approval() -> Approval {
     Approval {
         id: "GH-3f8a12c4".into(),
         state: "needs_you".into(),
+        kind: String::new(),
         summary: "Deploy the gatehouse build to the staging host".into(),
         agent: "opencode".into(),
         pane: "w1:p3".into(),
