@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newStore(t *testing.T) *Store {
@@ -948,6 +949,62 @@ func TestTerminalAndExitCodes(t *testing.T) {
 		if got := ExitFor(state); got != want {
 			t.Errorf("ExitFor(%s) = %d, want %d", state, got, want)
 		}
+	}
+}
+
+func TestViewsProceedDuringJournalWrite(t *testing.T) {
+	s := newStore(t)
+	if err := s.AppendSyntheticRequest(
+		RequestRecord{ID: "GH-1", Created: nowMs()},
+		StatusRecord{ID: "GH-1", State: StateApproved, Updated: nowMs()},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold the journal lock so the next append blocks in journalMu after the
+	// status write. Views() must still return while that writer is parked.
+	journalMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			journalMu.Unlock()
+		}
+	}()
+	done := make(chan error, 1)
+	go func() { done <- s.ExpireOverdue() }()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		raw, err := os.ReadFile(filepath.Join(s.Paths().Status, "GH-1.json"))
+		if err == nil && strings.Contains(string(raw), `"state": "expired"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("writer never wrote the expired status")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	viewsDone := make(chan int, 1)
+	go func() { viewsDone <- len(s.Views()) }()
+	select {
+	case n := <-viewsDone:
+		if n != 1 {
+			t.Fatalf("views = %d, want 1", n)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Views blocked behind the journal write")
+	}
+
+	journalMu.Unlock()
+	locked = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("expire: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expire did not finish after releasing the journal lock")
 	}
 }
 

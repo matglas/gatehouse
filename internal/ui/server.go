@@ -185,6 +185,11 @@ type Server struct {
 	// outputWaits is the in-memory retrieval-approval window armed by
 	// `gatehouse wait --output`.
 	outputWaits *outputWaits
+
+	// temperCache holds the last shallow journal verification, keyed to the
+	// journal and head files' identity so any change invalidates it.
+	temperMu    sync.Mutex
+	temperCache *temperCacheEntry
 }
 
 // New builds a UI server over store. Zero values in cfg fall back to the same

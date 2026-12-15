@@ -20,7 +20,11 @@ import (
 type Store struct {
 	p       Paths
 	profile string
-	mu      sync.Mutex
+	// mu guards state reads and short read-modify-write sections. writeMu
+	// serializes mutating operations across the moments when a writer releases
+	// mu for journal I/O so UI reads can proceed.
+	mu      sync.RWMutex
+	writeMu sync.Mutex
 }
 
 // New creates a Store rooted at root using the given default nono profile.
@@ -43,14 +47,16 @@ func (s *Store) Paths() Paths { return s.p }
 // Profile returns the default nono profile. It is read under the store lock so
 // a live configuration change is safe to apply while requests are filed.
 func (s *Store) Profile() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.profile
 }
 
 // SetProfile changes the default nono profile used for new requests. Requests
 // already frozen keep the profile they were approved with.
 func (s *Store) SetProfile(profile string) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.profile = profile
@@ -60,15 +66,24 @@ func (s *Store) SetProfile(profile string) {
 
 // Journal appends one audit entry to this store's journal.
 func (s *Store) Journal(entry JournalEntry) (JournalEntry, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	return AppendJournal(entry, s.p.Journal)
+}
+
+// appendJournalWhileLocked releases the state lock for the journal I/O while
+// keeping writers serialized by writeMu, so readers are not blocked by fsyncs.
+func (s *Store) appendJournalWhileLocked(entry JournalEntry) (JournalEntry, error) {
+	s.mu.Unlock()
+	written, err := AppendJournal(entry, s.p.Journal)
+	s.mu.Lock()
+	return written, err
 }
 
 // JournalEntries returns everything currently in the journal.
 func (s *Store) JournalEntries() []JournalEntry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return ReadJournal(s.p.Journal)
 }
 
@@ -76,6 +91,8 @@ func (s *Store) JournalEntries() []JournalEntry {
 
 // NextID allocates the next GH-n request id.
 func (s *Store) NextID() string {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.nextIDLocked()
@@ -97,8 +114,8 @@ func (s *Store) nextIDLocked() string {
 
 // Request reads one request record.
 func (s *Store) Request(id string) *RequestRecord {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.requestLocked(id)
 }
 
@@ -112,8 +129,8 @@ func (s *Store) requestLocked(id string) *RequestRecord {
 
 // Status reads one status record.
 func (s *Store) Status(id string) *StatusRecord {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.statusLocked(id)
 }
 
@@ -127,8 +144,8 @@ func (s *Store) statusLocked(id string) *StatusRecord {
 
 // AllRequests returns every request record, ordered by filename.
 func (s *Store) AllRequests() []RequestRecord {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.allRequestsLocked()
 }
 
@@ -138,6 +155,8 @@ func (s *Store) allRequestsLocked() []RequestRecord {
 
 // SaveRequest atomically writes a request record.
 func (s *Store) SaveRequest(r RequestRecord) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return writeJSONAtomic(filepath.Join(s.p.Requests, r.ID+".json"), r)
@@ -145,6 +164,8 @@ func (s *Store) SaveRequest(r RequestRecord) error {
 
 // SaveStatus atomically writes a status record.
 func (s *Store) SaveStatus(st StatusRecord) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return writeJSONAtomic(filepath.Join(s.p.Status, st.ID+".json"), st)
@@ -170,6 +191,8 @@ type CreateResult struct {
 // Create validates a runbook, freezes its bytes, snapshots preconditions, and
 // writes the request and initial status.
 func (s *Store) Create(in RequestInput) (CreateResult, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -263,7 +286,7 @@ func (s *Store) Create(in RequestInput) (CreateResult, error) {
 		return CreateResult{}, err
 	}
 
-	if _, err := AppendJournal(JournalEntry{
+	if _, err := s.appendJournalWhileLocked(JournalEntry{
 		Type:    "request.created",
 		Actor:   "agent:" + record.Requester.Agent,
 		Subject: id,
@@ -278,7 +301,7 @@ func (s *Store) Create(in RequestInput) (CreateResult, error) {
 			"profile":           record.Profile,
 			"steps":             len(record.Steps),
 		},
-	}, s.p.Journal); err != nil {
+	}); err != nil {
 		return CreateResult{}, err
 	}
 
@@ -291,12 +314,12 @@ func (s *Store) Create(in RequestInput) (CreateResult, error) {
 					return CreateResult{}, err
 				}
 			}
-			_, _ = AppendJournal(JournalEntry{
+			_, _ = s.appendJournalWhileLocked(JournalEntry{
 				Type:    "request.superseded",
 				Actor:   "gatehouse",
 				Subject: parent.ID,
 				Payload: map[string]any{"by": id},
-			}, s.p.Journal)
+			})
 		}
 	}
 
@@ -315,6 +338,8 @@ func pendingSteps(steps []StepSpec) []StepResult {
 
 // IssueToken creates a 32-hex agent token bound to session.
 func (s *Store) IssueToken(session string) string {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	token := Nonce()
@@ -327,8 +352,8 @@ func (s *Store) IssueToken(session string) string {
 
 // SessionForToken resolves a token to its session.
 func (s *Store) SessionForToken(token string) (string, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.sessionForTokenLocked(token)
 }
 
@@ -347,8 +372,8 @@ func (s *Store) sessionForTokenLocked(token string) (string, bool) {
 
 // Owned returns the request only if token belongs to its session.
 func (s *Store) Owned(id, token string) *RequestRecord {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.ownedLocked(id, token)
 }
 
@@ -380,8 +405,8 @@ func validToken(token string) bool {
 
 // Decisions returns every decision file for a request.
 func (s *Store) Decisions(id string) []DecisionRecord {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.decisionsLocked(id)
 }
 
@@ -405,8 +430,8 @@ func (s *Store) decisionsLocked(id string) []DecisionRecord {
 
 // PendingDecision returns the newest unconsumed, unexpired decision.
 func (s *Store) PendingDecision(id string) *DecisionRecord {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.pendingDecisionLocked(id)
 }
 
@@ -424,8 +449,8 @@ func (s *Store) pendingDecisionLocked(id string) *DecisionRecord {
 
 // Frozen re-parses and verifies the frozen runbook bytes for a record.
 func (s *Store) Frozen(record RequestRecord) (*FrozenRunbook, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.frozenLocked(record)
 }
 
@@ -491,6 +516,8 @@ type DecideResult struct {
 // Decide applies a human verb: needs-info, deny, info, profile, approve-scoped,
 // full, or resume.
 func (s *Store) Decide(id string, in DecideInput) DecideResult {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -537,10 +564,10 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 			record.Thread = append(record.Thread, Message{Who: "you", At: now, Text: note})
 			_ = writeJSONAtomic(filepath.Join(s.p.Requests, id+".json"), record)
 		}
-		_, _ = AppendJournal(JournalEntry{
+		_, _ = s.appendJournalWhileLocked(JournalEntry{
 			Type: "decision.needs-info", Actor: "human:" + in.Actor, Subject: id, Mode: record.Mode,
 			Payload: map[string]any{"note": noteOrNil(note)},
-		}, s.p.Journal)
+		})
 		return DecideResult{OK: true, Status: 303, Message: "returned to the agent", State: status.State}
 
 	case "deny":
@@ -553,10 +580,10 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 			record.Thread = append(record.Thread, Message{Who: "you", At: now, Text: note})
 			_ = writeJSONAtomic(filepath.Join(s.p.Requests, id+".json"), record)
 		}
-		_, _ = AppendJournal(JournalEntry{
+		_, _ = s.appendJournalWhileLocked(JournalEntry{
 			Type: "decision.deny", Actor: "human:" + in.Actor, Subject: id, Mode: record.Mode,
 			Payload: map[string]any{"note": noteOrNil(note)},
-		}, s.p.Journal)
+		})
 		return DecideResult{OK: true, Status: 303, Message: "denied", State: status.State}
 
 	case "info":
@@ -565,10 +592,10 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 		status.Decision = &Decision{Verb: "info-only", By: in.Actor, At: now, Note: note, Expires: now, Hash: "", Ceremony: in.Ceremony}
 		skipAll()
 		_ = writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status)
-		_, _ = AppendJournal(JournalEntry{
+		_, _ = s.appendJournalWhileLocked(JournalEntry{
 			Type: "decision.info-only", Actor: "human:" + in.Actor, Subject: id, Mode: record.Mode,
 			Payload: map[string]any{"note": noteOrNil(note)},
-		}, s.p.Journal)
+		})
 		return DecideResult{OK: true, Status: 303, Message: "closed · nothing executed", State: status.State}
 
 	case "profile":
@@ -588,10 +615,10 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 		status.Decision = &Decision{Verb: "draft-profile", By: in.Actor, At: now, Note: note, Expires: now, Hash: "", Ceremony: in.Ceremony}
 		skipAll()
 		_ = writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status)
-		_, _ = AppendJournal(JournalEntry{
+		_, _ = s.appendJournalWhileLocked(JournalEntry{
 			Type: "decision.draft-profile", Actor: "human:" + in.Actor, Subject: id, Mode: record.Mode,
 			Payload: map[string]any{"draft": draftPath, "note": noteOrNil(note)},
-		}, s.p.Journal)
+		})
 		return DecideResult{OK: true, Status: 303, Message: "profile draft written · promote it with nono profile promote", State: status.State}
 	}
 
@@ -675,7 +702,7 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 	// hash is the anchor the decision file will carry. Appending before the
 	// decision exists means a crash can lose the approval but never leaves a
 	// runnable decision without a journal record.
-	written, err := AppendJournal(JournalEntry{
+	written, err := s.appendJournalWhileLocked(JournalEntry{
 		Type: "decision." + verb, Actor: "human:" + in.Actor, Subject: id, Mode: record.Mode,
 		Payload: map[string]any{
 			"nonce":             n,
@@ -689,7 +716,7 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 			"expires_at":        isoFromMs(decision.ExpiresAt),
 			"approver":          in.Actor,
 		},
-	}, s.p.Journal)
+	})
 	if err != nil {
 		return DecideResult{Status: 500, Message: "journal: " + err.Error(), State: status.State}
 	}
@@ -781,8 +808,8 @@ func stepArgvs(steps []StepSpec) [][]string {
 
 // PublicStatus is the token-scoped status an agent may see.
 func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 
 	record := s.ownedLocked(id, token)
 	if record == nil {
@@ -843,6 +870,8 @@ func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
 // step is always eligible (its output is diagnostic); a successful step only
 // when its frozen runbook set retrieve_output. Repeating an approval is a no-op.
 func (s *Store) ApproveRetrieval(id string, index int, actor string) (bool, string) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -882,18 +911,20 @@ func (s *Store) ApproveRetrieval(id string, index int, actor string) (bool, stri
 	if err := writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status); err != nil {
 		return false, err.Error()
 	}
-	_, _ = AppendJournal(JournalEntry{
+	_, _ = s.appendJournalWhileLocked(JournalEntry{
 		Type:    "retrieval.approved",
 		Actor:   "human:" + actor,
 		Subject: id,
 		Mode:    record.Mode,
 		Payload: map[string]any{"step": index, "approver": actor},
-	}, s.p.Journal)
+	})
 	return true, ""
 }
 
 // AddAgentMessage appends a trimmed agent message to the request thread.
 func (s *Store) AddAgentMessage(id, token, text string) bool {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -908,15 +939,17 @@ func (s *Store) AddAgentMessage(id, token, text string) bool {
 	}
 	record.Thread = append(record.Thread, Message{Who: "agent", At: nowMs(), Text: clean})
 	_ = writeJSONAtomic(filepath.Join(s.p.Requests, id+".json"), record)
-	_, _ = AppendJournal(JournalEntry{
+	_, _ = s.appendJournalWhileLocked(JournalEntry{
 		Type: "message.agent", Actor: "agent:" + record.Requester.Agent, Subject: id, Mode: record.Mode,
 		Payload: map[string]any{"chars": utf16Len(clean)},
-	}, s.p.Journal)
+	})
 	return true
 }
 
 // Cancel moves a non-terminal request to cancelled and skips its steps.
 func (s *Store) Cancel(id, token string) bool {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -935,10 +968,10 @@ func (s *Store) Cancel(id, token string) bool {
 		status.Steps[i].State = StepSkipped
 	}
 	_ = writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status)
-	_, _ = AppendJournal(JournalEntry{
+	_, _ = s.appendJournalWhileLocked(JournalEntry{
 		Type: "request.cancelled", Actor: "agent:" + record.Requester.Agent, Subject: id, Mode: record.Mode,
 		Payload: map[string]any{},
-	}, s.p.Journal)
+	})
 	return true
 }
 
@@ -947,6 +980,8 @@ func (s *Store) Cancel(id, token string) bool {
 // Claim takes the single-use on-disk lease for a decision and marks it
 // consumed. It returns false if the lease exists or the decision is stale.
 func (s *Store) Claim(decision DecisionRecord) bool {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -990,6 +1025,8 @@ func (s *Store) Claim(decision DecisionRecord) bool {
 
 // Release removes a decision's lease.
 func (s *Store) Release(decision DecisionRecord) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = os.Remove(filepath.Join(s.p.Leases, decision.Nonce+".json"))
@@ -998,6 +1035,8 @@ func (s *Store) Release(decision DecisionRecord) {
 // ExpireOverdue turns approved requests without a live decision into expired,
 // and consumed-but-never-run approvals into indeterminate.
 func (s *Store) ExpireOverdue() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1030,10 +1069,10 @@ func (s *Store) ExpireOverdue() error {
 			if err := writeJSONAtomic(filepath.Join(s.p.Status, status.ID+".json"), status); err != nil && firstErr == nil {
 				firstErr = err
 			}
-			_, _ = AppendJournal(JournalEntry{
+			_, _ = s.appendJournalWhileLocked(JournalEntry{
 				Type: "execution.indeterminate", Actor: "gatehouse", Subject: status.ID,
 				Payload: map[string]any{"reason": status.Error, "nonce": consumed.Nonce},
-			}, s.p.Journal)
+			})
 			continue
 		}
 		status.State = StateExpired
@@ -1041,10 +1080,10 @@ func (s *Store) ExpireOverdue() error {
 		if err := writeJSONAtomic(filepath.Join(s.p.Status, status.ID+".json"), status); err != nil && firstErr == nil {
 			firstErr = err
 		}
-		_, _ = AppendJournal(JournalEntry{
+		_, _ = s.appendJournalWhileLocked(JournalEntry{
 			Type: "request.expired", Actor: "gatehouse", Subject: status.ID,
 			Payload: map[string]any{"reason": "approval ttl elapsed before claim"},
-		}, s.p.Journal)
+		})
 	}
 	return firstErr
 }
@@ -1053,8 +1092,8 @@ func (s *Store) ExpireOverdue() error {
 
 // View renders one request for the UI.
 func (s *Store) View(record RequestRecord) Request {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.viewLocked(record)
 }
 
@@ -1173,8 +1212,8 @@ func (s *Store) viewLocked(record RequestRecord) Request {
 
 // Views returns all non-superseded requests, newest first.
 func (s *Store) Views() []Request {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 
 	requests := s.allRequestsLocked()
 	out := make([]Request, 0, len(requests))
@@ -1193,6 +1232,8 @@ func (s *Store) Views() []Request {
 
 // AppendSyntheticRequest writes a prebuilt request and status.
 func (s *Store) AppendSyntheticRequest(record RequestRecord, status StatusRecord) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := writeJSONAtomic(filepath.Join(s.p.Requests, record.ID+".json"), record); err != nil {

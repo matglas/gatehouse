@@ -2,6 +2,8 @@ package core
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,6 +19,15 @@ type JournalHead struct {
 	Hash    string `json:"hash"`
 	Ts      string `json:"ts"`
 	Updated string `json:"updated"`
+
+	// Append-path metadata. It is not part of the hash anchor; it lets an
+	// append know the checkpoint counters without scanning the whole journal.
+	MetaVersion           int   `json:"meta_version,omitempty"`
+	JournalSize           int64 `json:"journal_size,omitempty"`
+	SinceCheckpoint       int   `json:"since_checkpoint,omitempty"`
+	Checkpoints           int   `json:"checkpoints,omitempty"`
+	HasFoldCandidate      bool  `json:"has_fold_candidate,omitempty"`
+	OldestFoldCandidateMs int64 `json:"oldest_fold_candidate_ms,omitempty"`
 }
 
 // MerkleStep is one sibling on the path from a leaf to the run root.
@@ -134,7 +145,8 @@ func VerifyJournal(file string, opts VerifyOptions) VerifyReport {
 	prevSeq := int64(0)
 	runningHash := ZeroHash
 	sawChained := false
-	var legacyLines []string
+	legacyHash := sha256.New()
+	legacyCount := 0
 	genesisChecked := false
 	pending := make([]journalRecord, 0)
 	coveredSoFar := make([]seqRange, 0)
@@ -171,7 +183,9 @@ func VerifyJournal(file string, opts VerifyOptions) VerifyReport {
 				report.problem("seq %d is unhashed but follows chained entries", entry.Seq)
 			}
 			report.Legacy++
-			legacyLines = append(legacyLines, line)
+			legacyCount++
+			legacyHash.Write([]byte(line))
+			legacyHash.Write([]byte("\n"))
 		} else {
 			if entry.V != JournalVersion {
 				report.problem("seq %d has unknown version %d", entry.Seq, entry.V)
@@ -203,17 +217,17 @@ func VerifyJournal(file string, opts VerifyOptions) VerifyReport {
 			if computed := hashJournalMap(rawMap); computed != entry.Hash {
 				report.problem("seq %d hash mismatch", entry.Seq)
 			}
-			if len(legacyLines) > 0 && !genesisChecked {
+			if legacyCount > 0 && !genesisChecked {
 				if entry.Type != JournalGenesisType {
 					report.problem("legacy entries are not bound by a journal.genesis record")
 				} else {
-					count, digest := legacyDigest(legacyLines)
+					digest := hex.EncodeToString(legacyHash.Sum(nil))
 					got, _ := entry.Payload["legacy_sha256"].(string)
 					if got != digest {
 						report.problem("journal.genesis legacy hash does not match the legacy entries")
 					}
-					if n, ok := payloadInt(entry.Payload, "legacy_entries"); !ok || n != count {
-						report.problem("journal.genesis legacy entry count does not match (%v, want %d)", entry.Payload["legacy_entries"], count)
+					if n, ok := payloadInt(entry.Payload, "legacy_entries"); !ok || n != legacyCount {
+						report.problem("journal.genesis legacy entry count does not match (%v, want %d)", entry.Payload["legacy_entries"], legacyCount)
 					}
 				}
 				genesisChecked = true
@@ -238,7 +252,7 @@ func VerifyJournal(file string, opts VerifyOptions) VerifyReport {
 			checkpoints = append(checkpoints, run)
 			rootKnown[root] = run
 			coveredSoFar = append(coveredSoFar, seqRange{from: from, to: to})
-			verifyCheckpointRoot(&report, entry, pending)
+			verifyCheckpointRoot(&report, entry, pending, fingerprints)
 			pending = pending[:0]
 		case JournalFoldType:
 			report.Folds++
@@ -339,7 +353,7 @@ func VerifyJournal(file string, opts VerifyOptions) VerifyReport {
 		} else if head.Seq < report.LastSeq {
 			report.warn("journal has entries past the anchored head (seq %d..%d)", head.Seq+1, report.LastSeq)
 		}
-		if entry, ok := entryAt(file, head.Seq); ok {
+		if entry, ok := entriesBySeq[head.Seq]; ok {
 			if entry.Hash != head.Hash {
 				report.problem("journal head hash does not match seq %d", head.Seq)
 			}
@@ -361,7 +375,7 @@ func VerifyJournal(file string, opts VerifyOptions) VerifyReport {
 	return report
 }
 
-func verifyCheckpointRoot(report *VerifyReport, entry JournalEntry, pending []journalRecord) {
+func verifyCheckpointRoot(report *VerifyReport, entry JournalEntry, pending []journalRecord, known map[int64]string) {
 	if len(pending) == 0 {
 		return
 	}
@@ -371,7 +385,10 @@ func verifyCheckpointRoot(report *VerifyReport, entry JournalEntry, pending []jo
 		report.problem("checkpoint at seq %d does not align with the entries before it", entry.Seq)
 		return
 	}
-	fingerprints := journalFingerprints(pending)
+	fingerprints := make([]string, len(pending))
+	for i, record := range pending {
+		fingerprints[i] = known[record.Entry.Seq]
+	}
 	want := merkleRoot(fingerprints)
 	got, _ := entry.Payload["root"].(string)
 	if got != want {
@@ -485,15 +502,6 @@ func readJournalHead(file string) (JournalHead, bool) {
 	return head, true
 }
 
-func entryAt(file string, seq int64) (JournalEntry, bool) {
-	for _, entry := range ReadJournal(file) {
-		if entry.Seq == seq {
-			return entry, true
-		}
-	}
-	return JournalEntry{}, false
-}
-
 /* ── range helpers ─────────────────────────────────────── */
 
 type seqRange struct {
@@ -581,10 +589,17 @@ func uncovered(gap seqRange, covered []seqRange) []seqRange {
 // merkleRoot builds a binary Merkle tree over leaf fingerprints, promoting an
 // unpaired node to the next level.
 func merkleRoot(leaves []string) string {
+	return levelsRoot(merkleLevels(leaves))
+}
+
+// merkleLevels builds every tree level once so many proofs in one run can share
+// the internal nodes instead of rebuilding the tree per leaf.
+func merkleLevels(leaves []string) [][]string {
 	if len(leaves) == 0 {
-		return ""
+		return nil
 	}
 	level := append([]string(nil), leaves...)
+	levels := [][]string{level}
 	for len(level) > 1 {
 		next := make([]string, 0, (len(level)+1)/2)
 		for i := 0; i+1 < len(level); i += 2 {
@@ -594,8 +609,16 @@ func merkleRoot(leaves []string) string {
 			next = append(next, level[len(level)-1])
 		}
 		level = next
+		levels = append(levels, level)
 	}
-	return level[0]
+	return levels
+}
+
+func levelsRoot(levels [][]string) string {
+	if len(levels) == 0 || len(levels[0]) == 0 {
+		return ""
+	}
+	return levels[len(levels)-1][0]
 }
 
 func merkleNode(left, right string) string {
@@ -604,25 +627,24 @@ func merkleNode(left, right string) string {
 
 // merkleProof returns the sibling path for one leaf at index.
 func merkleProof(leaves []string, index int) []MerkleStep {
+	return merkleProofFromLevels(merkleLevels(leaves), index)
+}
+
+func merkleProofFromLevels(levels [][]string, index int) []MerkleStep {
 	steps := make([]MerkleStep, 0)
-	level := leaves
+	if len(levels) == 0 {
+		return steps
+	}
 	i := index
-	for len(level) > 1 {
+	for l := 0; l+1 < len(levels); l++ {
+		level := levels[l]
 		if i%2 == 0 {
 			if i+1 < len(level) {
 				steps = append(steps, MerkleStep{Side: "right", Hash: level[i+1]})
 			}
-		} else {
+		} else if i-1 >= 0 && i-1 < len(level) {
 			steps = append(steps, MerkleStep{Side: "left", Hash: level[i-1]})
 		}
-		next := make([]string, 0, (len(level)+1)/2)
-		for j := 0; j+1 < len(level); j += 2 {
-			next = append(next, merkleNode(level[j], level[j+1]))
-		}
-		if len(level)%2 == 1 {
-			next = append(next, level[len(level)-1])
-		}
-		level = next
 		i /= 2
 	}
 	return steps

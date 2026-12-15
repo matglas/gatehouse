@@ -45,6 +45,35 @@ func TestTemperResistantAfterDecision(t *testing.T) {
 	}
 }
 
+func TestTemperCacheInvalidatesAfterTamper(t *testing.T) {
+	ts := newTestServer(t)
+	ts.create(t, "ses-temper-cache", nil)
+
+	// Warm the cached verification while the journal is intact.
+	status, html, _ := ts.get(t, "/")
+	if status != http.StatusOK || !strings.Contains(html, `class="temper ok"`) {
+		t.Fatalf("warm inbox missing ok temper status (status %d)", status)
+	}
+
+	path := ts.store.Paths().Journal
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read journal: %v", err)
+	}
+	if err := os.WriteFile(path, append(raw, raw...), 0o600); err != nil {
+		t.Fatalf("write journal: %v", err)
+	}
+
+	status, html, _ = ts.get(t, "/")
+	if status != http.StatusOK || !strings.Contains(html, `class="temper bad"`) {
+		t.Fatalf("tampered inbox kept a stale temper status (status %d)", status)
+	}
+	status, html, _ = ts.get(t, "/audit")
+	if status != http.StatusOK || !strings.Contains(html, "verification failed") {
+		t.Fatalf("tampered audit kept a stale verification report (status %d)", status)
+	}
+}
+
 func TestTemperBrokenOnTamper(t *testing.T) {
 	ts := newTestServer(t)
 	ts.create(t, "ses-temper-tamper", nil)
