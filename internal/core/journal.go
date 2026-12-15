@@ -142,15 +142,22 @@ func AppendJournal(entry JournalEntry, file string) (JournalEntry, error) {
 func AppendJournalWithPolicy(entry JournalEntry, file string, policy JournalPolicy) (JournalEntry, error) {
 	start := time.Now()
 	defer TraceDuration("journal.append", start)
+	lockStart := time.Now()
 	journalMu.Lock()
+	coreLockTime := time.Now()
+	TraceDuration("journal.append.mu", lockStart)
 	defer journalMu.Unlock()
 
 	var result JournalEntry
 	err := withJournalLock(file, func() error {
+		TraceDuration("journal.append.filelock", coreLockTime)
+		repairStart := time.Now()
 		if err := repairTornTail(file); err != nil {
 			return err
 		}
+		stateStart := time.Now()
 		st, err := journalStateOf(file)
+		TraceDuration("journal.append.state", stateStart)
 		if err != nil {
 			return err
 		}
@@ -165,22 +172,30 @@ func AppendJournalWithPolicy(entry JournalEntry, file string, policy JournalPoli
 			}
 			st.legacy = false
 		}
+		writeStart := time.Now()
 		written, err := appendChainedLocked(entry, file, st)
+		TraceDuration("journal.append.write", writeStart)
 		if err != nil {
 			return err
 		}
 		result = written
+		checkpointStart := time.Now()
 		checkpointed, err := checkpointIfNeededLocked(file, policy, st)
+		TraceDuration("journal.append.checkpoint", checkpointStart)
 		if err != nil {
 			return err
 		}
 		if !checkpointed {
+			_ = repairStart
 			return nil
 		}
 		// Folding only needs a scan when a new checkpoint appears; the serve
 		// ticker and `gatehouse journal fold` handle entries that age past the
 		// retention floor later.
-		return foldCheckpointsLocked(file, policy, st)
+		foldStart := time.Now()
+		err = foldCheckpointsLocked(file, policy, st)
+		TraceDuration("journal.append.fold", foldStart)
+		return err
 	})
 	return result, err
 }

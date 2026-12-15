@@ -110,8 +110,6 @@ func (s *Store) appendJournalWhileLocked(entry JournalEntry) (JournalEntry, erro
 func (s *Store) JournalEntries() []JournalEntry {
 	start := time.Now()
 	defer TraceDuration("journal.entries", start)
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return ReadJournal(s.p.Journal)
 }
 
@@ -142,8 +140,6 @@ func (s *Store) nextIDLocked() string {
 
 // Request reads one request record.
 func (s *Store) Request(id string) *RequestRecord {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.requestLocked(id)
 }
 
@@ -157,8 +153,6 @@ func (s *Store) requestLocked(id string) *RequestRecord {
 
 // Status reads one status record.
 func (s *Store) Status(id string) *StatusRecord {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.statusLocked(id)
 }
 
@@ -172,8 +166,6 @@ func (s *Store) statusLocked(id string) *StatusRecord {
 
 // AllRequests returns every request record, ordered by filename.
 func (s *Store) AllRequests() []RequestRecord {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.allRequestsLocked()
 }
 
@@ -382,8 +374,6 @@ func (s *Store) IssueToken(session string) string {
 
 // SessionForToken resolves a token to its session.
 func (s *Store) SessionForToken(token string) (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.sessionForTokenLocked(token)
 }
 
@@ -402,8 +392,6 @@ func (s *Store) sessionForTokenLocked(token string) (string, bool) {
 
 // Owned returns the request only if token belongs to its session.
 func (s *Store) Owned(id, token string) *RequestRecord {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.ownedLocked(id, token)
 }
 
@@ -435,8 +423,6 @@ func validToken(token string) bool {
 
 // Decisions returns every decision file for a request.
 func (s *Store) Decisions(id string) []DecisionRecord {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.decisionsLocked(id)
 }
 
@@ -460,8 +446,6 @@ func (s *Store) decisionsLocked(id string) []DecisionRecord {
 
 // PendingDecision returns the newest unconsumed, unexpired decision.
 func (s *Store) PendingDecision(id string) *DecisionRecord {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.pendingDecisionLocked(id)
 }
 
@@ -840,9 +824,6 @@ func stepArgvs(steps []StepSpec) [][]string {
 
 // PublicStatus is the token-scoped status an agent may see.
 func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	record := s.ownedLocked(id, token)
 	if record == nil {
 		return nil, false
@@ -1124,8 +1105,6 @@ func (s *Store) ExpireOverdue() error {
 
 // View renders one request for the UI.
 func (s *Store) View(record RequestRecord) Request {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.viewWithStatusLocked(record, s.statusLocked(record.ID))
 }
 
@@ -1368,8 +1347,6 @@ func (s *Store) Views() []Request {
 	s.viewMu.Lock()
 	defer s.viewMu.Unlock()
 
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	reqStamp := dirStamp(s.p.Requests)
 	statusStamp := dirStamp(s.p.Status)
 	if s.viewCache != nil && s.viewCache.reqStamp == reqStamp && s.viewCache.statusStamp == statusStamp {
@@ -1502,6 +1479,8 @@ func ProfileSha(profile string) (string, bool) {
 
 // Snapshot observes git and file preconditions.
 func Snapshot(cwd string, inputs []string, profile string) PreconditionSnapshot {
+	start := time.Now()
+	defer TraceDuration("core.snapshot", start)
 	snap := PreconditionSnapshot{Files: make([]PreconditionFile, 0, len(inputs))}
 	if head, ok := gitOutput(cwd, "rev-parse", "HEAD"); ok {
 		snap.Head = &head
