@@ -25,6 +25,17 @@ type Store struct {
 	// mu for journal I/O so UI reads can proceed.
 	mu      sync.RWMutex
 	writeMu sync.Mutex
+
+	// viewMu guards the Views snapshot cache. Views are expensive to rebuild
+	// because they parse every request and status file, and every page render
+	// and inbox poll asks for them.
+	viewMu    sync.Mutex
+	viewCache *viewsCacheEntry
+}
+
+type viewsCacheEntry struct {
+	key   string
+	views []Request
 }
 
 // New creates a Store rooted at root using the given default nono profile.
@@ -1094,11 +1105,14 @@ func (s *Store) ExpireOverdue() error {
 func (s *Store) View(record RequestRecord) Request {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.viewLocked(record)
+	return s.viewWithStatusLocked(record, s.statusLocked(record.ID))
 }
 
 func (s *Store) viewLocked(record RequestRecord) Request {
-	status := s.statusLocked(record.ID)
+	return s.viewWithStatusLocked(record, s.statusLocked(record.ID))
+}
+
+func (s *Store) viewWithStatusLocked(record RequestRecord, status *StatusRecord) Request {
 	summary := Summarize(record.Steps, record.Requester.Cwd)
 	results := []StepResult{}
 	if status != nil {
@@ -1210,10 +1224,84 @@ func (s *Store) viewLocked(record RequestRecord) Request {
 	return view
 }
 
-// Views returns all non-superseded requests, newest first.
+// dirRevision fingerprints the JSON file names, sizes, and mtimes in dir.
+func dirRevision(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "error:" + err.Error()
+	}
+	var b strings.Builder
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "%s:%d:%d;", e.Name(), info.Size(), info.ModTime().UnixNano())
+	}
+	return b.String()
+}
+
+func cloneRequestView(v Request) Request {
+	v.Steps = append([]StepView(nil), v.Steps...)
+	for i := range v.Steps {
+		if v.Steps[i].Result != nil {
+			res := *v.Steps[i].Result
+			v.Steps[i].Result = &res
+		}
+	}
+	v.Thread = append([]Message(nil), v.Thread...)
+	if v.Union.FSRead != nil {
+		v.Union.FSRead = append([]string(nil), v.Union.FSRead...)
+	}
+	if v.Union.FSWrite != nil {
+		v.Union.FSWrite = append([]string(nil), v.Union.FSWrite...)
+	}
+	if v.Union.Sockets != nil {
+		v.Union.Sockets = append([]string(nil), v.Union.Sockets...)
+	}
+	if v.Union.Domains != nil {
+		v.Union.Domains = append([]string(nil), v.Union.Domains...)
+	}
+	if v.Union.Creds != nil {
+		v.Union.Creds = append([]string(nil), v.Union.Creds...)
+	}
+	if v.Preconditions.Files != nil {
+		v.Preconditions.Files = append([]PreconditionFile(nil), v.Preconditions.Files...)
+	}
+	if v.Drift != nil {
+		d := *v.Drift
+		v.Drift = &d
+	}
+	if v.Decision != nil {
+		d := *v.Decision
+		v.Decision = &d
+	}
+	return v
+}
+
+func cloneRequestViews(in []Request) []Request {
+	out := make([]Request, len(in))
+	for i := range in {
+		out[i] = cloneRequestView(in[i])
+	}
+	return out
+}
+
+// Views returns all non-superseded requests, newest first. Results are cached
+// until any request or status file changes on disk.
 func (s *Store) Views() []Request {
+	s.viewMu.Lock()
+	defer s.viewMu.Unlock()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	key := dirRevision(s.p.Requests) + "\x00" + dirRevision(s.p.Status)
+	if s.viewCache != nil && s.viewCache.key == key {
+		return cloneRequestViews(s.viewCache.views)
+	}
 
 	requests := s.allRequestsLocked()
 	out := make([]Request, 0, len(requests))
@@ -1222,9 +1310,10 @@ func (s *Store) Views() []Request {
 		if st != nil && st.State == StateSuperseded {
 			continue
 		}
-		out = append(out, s.viewLocked(r))
+		out = append(out, s.viewWithStatusLocked(r, st))
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Created > out[j].Created })
+	s.viewCache = &viewsCacheEntry{key: key, views: cloneRequestViews(out)}
 	return out
 }
 
