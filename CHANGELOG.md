@@ -75,15 +75,20 @@ All notable changes to gatehouse are documented here. The format follows
   live ceremony, so the native prompt appears without copying a Terminal
   command. The launcher uses fixed argv, one prompt per token, and a launch rate
   limit; the Terminal helper and browser passkey remain.
-- Declared shell steps (`run: |` with `shell: true`) render on the request page
-  as a numbered block with the interpreter header, AST-based highlighting, and a
-  strip that separates what the highlighter understood (commands, redirections)
-  from what it could not resolve (substitutions, `eval`, `source`). The body is
-  shown exactly as it will run and is never folded. argv chips use the same
-  semantic palette (command, flag, path, leading `NAME=value`). Highlighting is
-  presentation-only: it is derived from the frozen argv at render time and never
-  changes the runbook hash, the decision binding, or execution. Vendors
-  `mvdan.cc/sh/v3` (BSD-3-Clause) at v3.12.0 for the parser.
+- Declared shell steps (`run: |` with `shell: true`) and explicit
+  `bash -c` / `sh -c` argv steps render on the request page as a numbered block
+  with the interpreter header, AST-based highlighting, and a strip that
+  separates what the highlighter understood (commands, redirections) from what
+  it could not resolve (substitutions, `eval`, `source`). When the body parses,
+  a **raw / formatted** toggle offers a display-only AST-formatted view (same
+  `mvdan.cc/sh/v3` printer as shfmt), with embedded `python`/`node` here-doc
+  bodies re-indented for reading; raw remains the exact bytes that run. The body
+  is never folded. argv chips use the same semantic palette (command, flag,
+  path, leading `NAME=value`). Highlighting and formatting are
+  presentation-only: derived from the frozen argv at render time and never
+  changing the runbook hash, the decision binding, or execution. Vendors
+  `mvdan.cc/sh/v3` (BSD-3-Clause) at v3.12.0 for the parser. `gatehouse seed`
+  adds a fourth demo request with a compact `bash -c` body and both heredocs.
 
 ### Fixed
 

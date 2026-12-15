@@ -1,4 +1,4 @@
-// Package seed writes the three realistic demo requests used for the walkthrough,
+// Package seed writes the realistic demo requests used for the walkthrough,
 // mirroring src/seed.ts. Nothing is approved and no step is executed: the host
 // runbook and the sandboxed write step only echo inert text.
 package seed
@@ -16,9 +16,23 @@ import (
 const needsInfoQuestion = "Which environment is this checkout bound to — apps-staging or staging-eu? " +
 	"I don't want to rotate the token against the live environment by mistake."
 
-// Seed creates the three demo requests in store and returns their ids in the
-// same order as src/seed.ts: sandboxed denial escalation, host-mode checkpoint,
-// and the needs-info thread.
+const demoScriptBody = `set -e;if true; then
+echo 'checkout ok'
+fi
+python3 - <<'PY'
+import os
+if os.path.isdir('.'):
+      print('python ok:', os.getcwd())
+PY
+node <<'JS'
+if (process.cwd()) {
+console.log('node ok:', process.cwd());
+}
+JS`
+
+// Seed creates the demo requests in store and returns their ids in the same
+// order as src/seed.ts: sandboxed denial escalation, host-mode checkpoint, the
+// needs-info thread, and a bash -c script with embedded python/node heredocs.
 func Seed(store *core.Store) ([]string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -100,6 +114,28 @@ func Seed(store *core.Store) ([]string, error) {
 		return nil, fmt.Errorf("seed: encode needs-info runbook: %w", err)
 	}
 
+	scripted, err := json.Marshal(map[string]any{
+		"gatehouse": 1,
+		"summary":   "Check the checkout with the shell smoke script",
+		"rationale": "The refactor checklist runs one compact bash -c script: it verifies the checkout, then " +
+			"runs small python3 and node heredocs to print the working directory. I only need read access " +
+			"to the project; the script does not write anything.",
+		"mode": "sandboxed",
+		"cwd":  cwd,
+		"ttl":  "15m",
+		"steps": []any{
+			map[string]any{
+				"name":    "Run the compact shell smoke script",
+				"run":     []string{"/bin/bash", "-c", demoScriptBody},
+				"timeout": "30s",
+				"grant":   map[string]any{"read": []string{cwd}},
+			},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("seed: encode scripted runbook: %w", err)
+	}
+
 	sandboxedResult, err := store.Create(core.RequestInput{
 		Doc:        string(sandboxed),
 		Provenance: prov,
@@ -145,7 +181,15 @@ func Seed(store *core.Store) ([]string, error) {
 		return nil, fmt.Errorf("seed: could not open the needs-info thread: %s", decided.Message)
 	}
 
-	return []string{sandboxedResult.ID, hostResult.ID, needsInfoResult.ID}, nil
+	scriptedResult, err := store.Create(core.RequestInput{
+		Doc:        string(scripted),
+		Provenance: prov,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("seed: create scripted request: %w", err)
+	}
+
+	return []string{sandboxedResult.ID, hostResult.ID, needsInfoResult.ID, scriptedResult.ID}, nil
 }
 
 func provenance(cwd string) core.Provenance {

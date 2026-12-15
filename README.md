@@ -127,9 +127,10 @@ install, load, or restart the service. Details:
    runbook to `serve` over the Unix socket.
 2. The UI normalizes the runbook, records git preconditions, writes the raw bytes
    once, and creates a request in `needs_you`.
-3. A human reviews provenance, argv tokens or the exact shell body, the union
-   of grants, computed risk, and preconditions. Agent-authored text is rendered
-   as untrusted text.
+3. A human reviews provenance, argv tokens or the shell body (raw bytes, with
+   a clearly labeled display-only formatted view when it parses), the union of
+   grants, computed risk, and preconditions. Agent-authored text is rendered as
+   untrusted text.
 4. An execution decision binds the request, runbook sha256, rendered invocation
    sha256, mode, starting step, and a nonce; it expires after the runbook's TTL.
 5. The executor claims the decision with an exclusive lease, re-checks the bytes

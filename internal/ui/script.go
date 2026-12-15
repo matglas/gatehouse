@@ -38,11 +38,21 @@ var scriptClassNames = [...]string{"", "sx-w", "sx-flag", "sx-path", "sx-str", "
 // and a substitution stays opaque instead of leaking its inner commands.
 var scriptClassPrio = [...]uint8{0, 1, 2, 2, 3, 5, 5, 6, 7, 8, 4}
 
-// buildScriptView renders a declared shell step. It returns nil when the argv
-// is not the [interp, "-c", body] shape Normalize produces, so the template
-// falls back to the argv chips.
-func buildScriptView(argv []string) *core.ScriptView {
+// isShellBodyArgv reports whether argv is the [shell, "-c", body] shape. It
+// covers both a declared `shell: true` string (normalized to /bin/sh -c) and
+// an explicit `bash -c` argv step.
+func isShellBodyArgv(argv []string) bool {
 	if len(argv) < 3 || argv[1] != "-c" {
+		return false
+	}
+	_, ok := shellLanguage(argv[0])
+	return ok
+}
+
+// buildScriptView renders a shell body. It returns nil when the argv is not
+// the [shell, "-c", body] shape, so the template falls back to the argv chips.
+func buildScriptView(argv []string) *core.ScriptView {
+	if !isShellBodyArgv(argv) {
 		return nil
 	}
 	body := argv[2]
@@ -57,24 +67,45 @@ func buildScriptView(argv []string) *core.ScriptView {
 		return view
 	}
 
-	builder := &scriptBuilder{
-		body: body,
-		cls:  make([]scriptClass, len(body)),
-		prio: make([]uint8, len(body)),
-	}
-	parser := syntax.NewParser(syntax.Variant(syntax.LangPOSIX), syntax.KeepComments(true))
-	file, err := parser.Parse(strings.NewReader(body), "runbook.sh")
+	lang, _ := shellLanguage(argv[0])
+	file, err := parseShell(body, lang)
 	if err != nil {
 		// Keep the partial tree: the human still sees what did parse, and the
 		// fact strip says the highlighting stopped early.
 		view.ParseError = firstLine(err.Error())
 	}
+	view.Segments, view.Facts = highlightShell(body, file)
+
+	// The formatted view is only offered when the whole body parsed cleanly;
+	// a partial parse must not be repainted into something that looks complete.
+	if err == nil {
+		formatted, ok := formatShellBody(body, argv[0], file)
+		// A trailing newline the printer trims is not a readability change.
+		if ok && formatted != body && formatted != strings.TrimSuffix(body, "\n") {
+			view.Formatted = formatted
+			view.Formatter = "shell AST"
+			view.FormattedGutter = scriptGutter(formatted)
+			ffile, ferr := parseShell(formatted, lang)
+			if ferr == nil && ffile != nil {
+				view.FormattedSegments, _ = highlightShell(formatted, ffile)
+			} else {
+				view.FormattedSegments = []core.ScriptSegment{{Text: formatted}}
+			}
+		}
+	}
+	return view
+}
+
+func highlightShell(body string, file *syntax.File) ([]core.ScriptSegment, core.ScriptFacts) {
+	builder := &scriptBuilder{
+		body: body,
+		cls:  make([]scriptClass, len(body)),
+		prio: make([]uint8, len(body)),
+	}
 	if file != nil {
 		syntax.Walk(file, builder.walk)
 	}
-	view.Segments = builder.segments()
-	view.Facts = builder.facts
-	return view
+	return builder.segments(), builder.facts
 }
 
 type scriptBuilder struct {

@@ -124,21 +124,41 @@
           <span class="m-step-title">{{$s.Title}}</span>
           <span class="m-step-state">{{mobileStepLabel $s}}</span>
         </div>
-        {{with $s.Script}}<div class="script">
+        {{with $s.Script}}<div class="script{{if .Formatted}} script-has-fmt{{end}}">
+          {{if .Formatted}}
+          <input class="script-toggle fmt" type="radio" name="script-view-{{$s.Index}}" id="script-fmt-{{$s.Index}}" checked>
+          <input class="script-toggle raw" type="radio" name="script-view-{{$s.Index}}" id="script-raw-{{$s.Index}}">
+          {{end}}
           <div class="script-head">
             <span class="script-interp">{{.Interpreter}} -c</span>
-            <span class="script-tag">shell body</span>
+            <span class="script-tag">{{if .Formatted}}<span class="tag-fmt">formatted</span><span class="tag-raw">raw</span>{{else}}shell body{{end}}</span>
+            {{if .Formatted}}<div class="script-switch" role="tablist" aria-label="script view">
+              <label class="tab-fmt" for="script-fmt-{{$s.Index}}">formatted</label>
+              <label class="tab-raw" for="script-raw-{{$s.Index}}">raw</label>
+            </div>{{end}}
           </div>
+          {{if .Formatted}}
+          <div class="script-body script-pane fmt">
+            <pre class="script-gutter" aria-hidden="true">{{.FormattedGutter}}</pre>
+            <pre class="script-code">{{range .FormattedSegments}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>
+          </div>
+          <div class="script-body script-pane raw">
+            <pre class="script-gutter" aria-hidden="true">{{.Gutter}}</pre>
+            <pre class="script-code">{{range .Segments}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>
+          </div>
+          {{else}}
           <div class="script-body">
             <pre class="script-gutter" aria-hidden="true">{{.Gutter}}</pre>
             <pre class="script-code">{{range .Segments}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>
           </div>
+          {{end}}
           <div class="script-facts">
             <span class="sf sf-ok">{{len .Facts.Commands}} cmd</span>
             {{if .Facts.Writes}}<span class="sf sf-write">{{len .Facts.Writes}} write</span>{{end}}
             {{if .Facts.Substitutions}}<span class="sf sf-unknown">{{.Facts.Substitutions}} subst</span>{{end}}
             {{if .Facts.HasEval}}<span class="sf sf-unknown">eval</span>{{end}}
             {{if .Facts.DownloadExec}}<span class="sf sf-warn">downloads + runs</span>{{end}}
+            {{if .Formatted}}<span class="sf sf-fmt">{{if .Formatter}}{{.Formatter}} · {{end}}display only</span>{{end}}
             <span class="sf sf-note">reading aid</span>
           </div>
         </div>{{else}}<code class="m-argv">{{range $s.ArgvSegments}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</code>{{end}}
@@ -164,7 +184,7 @@
       </li>
       {{if $s.Checkpoint}}<li class="m-cp"><span>◆</span> pauses after this step — remaining steps need a new response</li>{{end}}{{end}}
     </ol>
-    <p class="m-fine">argv steps run as listed · shell bodies shown as written</p>
+    <p class="m-fine">argv steps run as listed · shell bodies show raw or formatted for reading · raw bytes run</p>
   </details>
 
   <details class="m-sec">
