@@ -6,7 +6,7 @@ import (
 	"github.com/matglas/gatehouse/internal/core"
 )
 
-func TestSeedCreatesThreeDemoRequests(t *testing.T) {
+func TestSeedCreatesDemoRequests(t *testing.T) {
 	store, err := core.New(t.TempDir(), "default")
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
@@ -16,8 +16,8 @@ func TestSeedCreatesThreeDemoRequests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Seed: %v", err)
 	}
-	if len(ids) != 3 {
-		t.Fatalf("got %d ids, want 3", len(ids))
+	if len(ids) != 4 {
+		t.Fatalf("got %d ids, want 4", len(ids))
 	}
 
 	for _, id := range ids {
@@ -37,5 +37,8 @@ func TestSeedCreatesThreeDemoRequests(t *testing.T) {
 	}
 	if got := store.Status(ids[2]).State; got != core.StateNeedsInfo {
 		t.Fatalf("needs-info state = %q, want needs_info", got)
+	}
+	if got := store.Status(ids[3]).State; got != core.StateNeedsYou {
+		t.Fatalf("scripted state = %q, want needs_you", got)
 	}
 }

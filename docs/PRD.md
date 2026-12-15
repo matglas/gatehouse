@@ -207,7 +207,7 @@ a diff and must be re-approved against the new state.
 | FR-6 | Single-use approval | Approval binds request id + runbook hash + rendered argv hash + nonce; uses the runbook TTL (default 15 min); second claim fails |
 | FR-7 | Needs-info round trip | Question delivered to requesting agent; reply returns as a linked request revision |
 | FR-8 | Executor claims and verifies | Lease prevents double execution; precondition failure = no execution |
-| FR-9 | Deterministic execution | Only the frozen `nono run` argv; a declared `shell: true` string compiles to `/bin/sh -c` at normalize time and the human reviews that exact body; timeout kills the process group; stdout/stderr/exit captured per step with a size cap |
+| FR-9 | Deterministic execution | Only the frozen `nono run` argv; a declared `shell: true` string compiles to `/bin/sh -c` at normalize time and the human reviews that exact raw body (a labeled formatted view is display-only); timeout kills the process group; stdout/stderr/exit captured per step with a size cap |
 | FR-10 | Checkpoints | Pause after the marked step succeeds; continuation is its own decision; no auto-resume; a final-step checkpoint is a no-op |
 | FR-11 | Audit journal | Hash-chained JSONL with per-entry `prev`/`hash`; Merkle checkpoint per 1000 entries; head anchor; `gatehouse journal verify [--deep]`; sandboxed records carry a nono session id |
 | FR-12 | Denial capture | Wrapper recognises denial events and files denial records without agent cooperation |
@@ -250,9 +250,13 @@ network[], sockets[]}`, `checkpoint`, `retrieve_output`, `expect {exit,
 stdout_contains}`, `inputs[]`. `read`/`write` are directories; `read_files`,
 `allow_files`, and `write_files` are single files and render to nono's file
 flags. A string `run` requires `shell: true` and is frozen as
-`["/bin/sh", "-c", body]`; the request page shows that body verbatim, with
-line numbers and advisory highlighting. `retrieve_output: true` asks the human
-to share that step's output with the agent; it is a request, not a grant.
+`["/bin/sh", "-c", body]`; the request page shows that raw body verbatim, with
+line numbers and advisory highlighting. When the body parses as a shell script
+(including explicit `bash -c` / `sh -c` argv steps), the page also offers a
+display-only formatted pane: the raw/formatted toggle never changes the frozen
+argv, and embedded python/node here-doc bodies are only re-indented for
+reading. `retrieve_output: true` asks the human to share that step's output
+with the agent; it is a request, not a grant.
 
 ### 8.3 Decision (`decisions/GH-####-<nonce>.json`)
 

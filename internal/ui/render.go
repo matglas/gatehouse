@@ -716,15 +716,15 @@ func (s *Server) renderInbox(w http.ResponseWriter, r *http.Request, filter, fla
 	s.render(w, http.StatusOK, "inbox.html", data)
 }
 
-// decorateScripts attaches presentation-only highlighting to declared shell
-// steps. It runs at render time against the frozen argv, and never changes the
-// request, the decision binding, or what the executor runs.
+// decorateScripts attaches presentation-only highlighting and formatting to
+// shell steps. It runs at render time against the frozen argv, and never
+// changes the request, the decision binding, or what the executor runs.
 func decorateScripts(view core.Request) core.Request {
 	steps := make([]core.StepView, len(view.Steps))
 	copy(steps, view.Steps)
 	for i := range steps {
 		steps[i].ArgvSegments = argvSegments(steps[i].Argv)
-		if steps[i].Shell {
+		if steps[i].Shell || isShellBodyArgv(steps[i].Argv) {
 			steps[i].Script = buildScriptView(steps[i].Argv)
 		}
 	}

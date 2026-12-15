@@ -51,7 +51,7 @@ const usage = `gatehouse — ask a human, once
       Open the running UI in the default browser at http://localhost:<PORT>.
       PORT comes from config.json or the environment; 0 cannot be resolved.
   gatehouse seed
-      Create the three demo requests in the state directory.
+      Create the demo requests in the state directory.
   gatehouse admin drop <id>... [--yes]
       Remove incident requests, statuses, decisions, outputs, leases, and
       profile drafts (run outside nono). Journal entries are kept until the
@@ -492,6 +492,7 @@ func seedDemo() int {
 		"sandboxed · read-only escalation",
 		"host · checkpoint at step 1",
 		"needs info · 1 message in thread",
+		"sandboxed · bash -c script with heredocs",
 	}
 	fmt.Fprintf(os.Stdout, "Seeded %d requests in %s\n", len(ids), store.Paths().Root)
 	for i, id := range ids {

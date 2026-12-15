@@ -50,8 +50,9 @@ bytes. You may file and read requests; you never decide.
 3. **Choose the smallest fix.** Prefer a specific path/domain/socket over broad
    `~` or `/`, and sandboxed over host. Prefer argv over a shell (`run` is argv;
    a string `run` needs `shell: true`, which raises risk). A script body is
-   shown to the human exactly as it will run, with line numbers and advisory
-   highlighting, so write it to be read rather than hiding several operations
+   shown to the human with its exact raw bytes, line numbers, advisory
+   highlighting, and a labeled display-only formatted view when it parses; raw
+   is what runs, so write it to be read rather than hiding several operations
    on one long line. Drop unused grants;
    the UI shows the union.
 4. **Pick the mode.** `mode: sandboxed` is normal; steps run under

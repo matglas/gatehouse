@@ -251,6 +251,15 @@ type ScriptView struct {
 	Facts       ScriptFacts
 	ParseError  string // non-empty when the highlighter stopped early
 	Truncated   bool   // body was too large to parse; shown plain
+
+	// Formatted is a display-only reformatting of Body. It is never executed,
+	// hashed, or part of a decision; the raw pane remains the exact argv bytes.
+	// Empty when parsing failed, the formatter was skipped, or formatting did
+	// not change anything.
+	Formatted         string
+	FormattedSegments []ScriptSegment // concatenates to Formatted
+	FormattedGutter   string          // "1\n2\n…" for the formatted pane
+	Formatter         string          // short label for the formatter used
 }
 
 // ScriptSegment is a run of body bytes sharing one highlight class.

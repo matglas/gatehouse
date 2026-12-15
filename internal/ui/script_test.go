@@ -136,6 +136,102 @@ func TestBuildScriptViewGutter(t *testing.T) {
 	}
 }
 
+func TestBuildScriptViewFormatsCompactShell(t *testing.T) {
+	raw := "set -e;cd /tmp;if true; then\necho ok\nfi"
+	view := buildScriptView([]string{"/bin/bash", "-c", raw})
+	if view == nil {
+		t.Fatal("expected a script view")
+	}
+	if view.Body != raw {
+		t.Fatalf("raw body changed: %q", view.Body)
+	}
+	if view.ParseError != "" {
+		t.Fatalf("parse error: %q", view.ParseError)
+	}
+	want := "set -e\ncd /tmp\nif true; then\n  echo ok\nfi"
+	if view.Formatted != want {
+		t.Fatalf("formatted =\n%q\nwant\n%q", view.Formatted, want)
+	}
+	if view.Formatter != "shell AST" {
+		t.Errorf("formatter = %q", view.Formatter)
+	}
+	if got := strings.Join(segmentText(view.FormattedSegments), ""); got != view.Formatted {
+		t.Errorf("formatted segments do not reassemble the body:\n%q\n%q", got, view.Formatted)
+	}
+	if view.FormattedGutter != "1\n2\n3\n4\n5" {
+		t.Errorf("formatted gutter = %q", view.FormattedGutter)
+	}
+}
+
+func TestBuildScriptViewFormatsEmbeddedHeredocs(t *testing.T) {
+	raw := `python3 - <<'PY'
+if True:
+      print("hi")
+PY
+node <<'JS'
+if (ok) {
+console.log("hi");
+}
+JS
+`
+	view := buildScriptView([]string{"/bin/bash", "-c", raw})
+	if view == nil {
+		t.Fatal("expected a script view")
+	}
+	if view.Body != raw {
+		t.Fatal("raw body must stay exact")
+	}
+	if view.Formatted == "" {
+		t.Fatal("expected a formatted view")
+	}
+	for _, want := range []string{
+		"python3 - <<'PY'\nif True:\n  print(\"hi\")\nPY",
+		"node <<'JS'\nif (ok) {\n  console.log(\"hi\");\n}\nJS",
+	} {
+		if !strings.Contains(view.Formatted, want) {
+			t.Errorf("formatted body missing %q:\n%s", want, view.Formatted)
+		}
+	}
+	if strings.Contains(view.Formatted, "      print") {
+		t.Error("python heredoc indentation was not normalized")
+	}
+}
+
+func TestBuildScriptViewFormattingDegrades(t *testing.T) {
+	broken := "if true; then\necho hi\n"
+	view := buildScriptView([]string{"/bin/bash", "-c", broken})
+	if view == nil {
+		t.Fatal("expected a script view")
+	}
+	if view.ParseError == "" {
+		t.Error("expected a parse error")
+	}
+	if view.Formatted != "" {
+		t.Errorf("broken body must not be formatted: %q", view.Formatted)
+	}
+
+	clean := "echo hi"
+	plain := buildScriptView([]string{"/bin/sh", "-c", clean})
+	if plain == nil {
+		t.Fatal("expected a script view")
+	}
+	if plain.Formatted != "" {
+		t.Errorf("unchanged body should not offer a duplicate formatted pane: %q", plain.Formatted)
+	}
+}
+
+func TestBuildScriptViewExplicitBashDetected(t *testing.T) {
+	view := decorateScripts(core.Request{Steps: []core.StepView{
+		{Index: 0, Argv: []string{"/bin/bash", "-c", "cd /tmp;echo ok"}},
+	}})
+	if view.Steps[0].Script == nil {
+		t.Fatal("explicit bash -c argv should get a script view")
+	}
+	if view.Steps[0].Script.Formatted != "cd /tmp\necho ok" {
+		t.Errorf("formatted = %q", view.Steps[0].Script.Formatted)
+	}
+}
+
 func TestDecorateScriptsLeavesArgvAlone(t *testing.T) {
 	view := core.Request{Steps: []core.StepView{
 		{Index: 0, Argv: []string{"/bin/ls", "-la"}},
@@ -232,6 +328,68 @@ func TestScriptRendersInBothTemplates(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `class="script"`) {
 		t.Error("mobile page missing the script block")
+	}
+}
+
+func TestScriptRawFormattedToggleRenders(t *testing.T) {
+	raw := "echo one;echo two"
+	view := decorateScripts(core.Request{
+		ID:         "GH-2",
+		TTLMinutes: 15,
+		Steps: []core.StepView{{
+			Index: 1,
+			Title: "Run both",
+			Argv:  []string{"/bin/bash", "-c", raw},
+			State: core.StepPending,
+		}},
+	})
+	data := pageData{Title: "preview", CSRF: "csrf", Style: template.CSS("body{}"), Request: view}
+	var buf bytes.Buffer
+	if err := templates.ExecuteTemplate(&buf, "detail.html", data); err != nil {
+		t.Fatal(err)
+	}
+	desktop := buf.String()
+	for _, want := range []string{
+		`class="script-toggle fmt"`,
+		`class="script-toggle raw"`,
+		`id="script-fmt-1"`,
+		`id="script-raw-1"`,
+		`>formatted</label>`,
+		`>raw</label>`,
+		`class="script-body script-pane fmt"`,
+		`class="script-body script-pane raw"`,
+		"display only · raw runs",
+		"<span class=\"sx-cmd\">echo</span>",
+	} {
+		if !strings.Contains(desktop, want) {
+			t.Errorf("desktop toggle page missing %q", want)
+		}
+	}
+	if !strings.Contains(desktop, `>;</span>`) {
+		t.Error("raw pane lost the exact one-line separator")
+	}
+	if !strings.Contains(desktop, ">\n</span>") {
+		t.Error("formatted pane did not split the statements onto lines")
+	}
+	if strings.Count(desktop, `<span class="sx-cmd">echo</span>`) != 4 {
+		t.Error("both raw and formatted panes must contain the highlighted body")
+	}
+
+	buf.Reset()
+	if err := templates.ExecuteTemplate(&buf, "mobile_detail.html", data); err != nil {
+		t.Fatal(err)
+	}
+	mobile := buf.String()
+	for _, want := range []string{
+		`class="script-toggle fmt"`,
+		`class="script-toggle raw"`,
+		`class="script-body script-pane fmt"`,
+		`class="script-body script-pane raw"`,
+		"display only",
+	} {
+		if !strings.Contains(mobile, want) {
+			t.Errorf("mobile toggle page missing %q", want)
+		}
 	}
 }
 
