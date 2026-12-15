@@ -93,6 +93,8 @@ func (s *Store) appendJournalWhileLocked(entry JournalEntry) (JournalEntry, erro
 
 // JournalEntries returns everything currently in the journal.
 func (s *Store) JournalEntries() []JournalEntry {
+	start := time.Now()
+	defer TraceDuration("journal.entries", start)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return ReadJournal(s.p.Journal)
@@ -202,6 +204,8 @@ type CreateResult struct {
 // Create validates a runbook, freezes its bytes, snapshots preconditions, and
 // writes the request and initial status.
 func (s *Store) Create(in RequestInput) (CreateResult, error) {
+	start := time.Now()
+	defer TraceDuration("store.create", start)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
@@ -527,6 +531,8 @@ type DecideResult struct {
 // Decide applies a human verb: needs-info, deny, info, profile, approve-scoped,
 // full, or resume.
 func (s *Store) Decide(id string, in DecideInput) DecideResult {
+	start := time.Now()
+	defer TraceDuration("store.decide "+in.Verb, start)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
@@ -1293,6 +1299,13 @@ func cloneRequestViews(in []Request) []Request {
 // Views returns all non-superseded requests, newest first. Results are cached
 // until any request or status file changes on disk.
 func (s *Store) Views() []Request {
+	start := time.Now()
+	hit := false
+	count := 0
+	defer func() {
+		TraceDuration(fmt.Sprintf("store.views hit=%t count=%d", hit, count), start)
+	}()
+
 	s.viewMu.Lock()
 	defer s.viewMu.Unlock()
 
@@ -1300,6 +1313,8 @@ func (s *Store) Views() []Request {
 	defer s.mu.RUnlock()
 	key := dirRevision(s.p.Requests) + "\x00" + dirRevision(s.p.Status)
 	if s.viewCache != nil && s.viewCache.key == key {
+		hit = true
+		count = len(s.viewCache.views)
 		return cloneRequestViews(s.viewCache.views)
 	}
 
@@ -1314,6 +1329,7 @@ func (s *Store) Views() []Request {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Created > out[j].Created })
 	s.viewCache = &viewsCacheEntry{key: key, views: cloneRequestViews(out)}
+	count = len(out)
 	return out
 }
 

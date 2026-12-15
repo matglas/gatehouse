@@ -739,7 +739,11 @@ func (s *Server) handler() http.Handler {
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	path := r.URL.Path
+	if path != "/styles.css" && path != "/mobile.css" && path != "/favicon.svg" && path != "/favicon.ico" {
+		defer core.TraceDuration("http "+r.Method+" "+path, start)
+	}
 	query := r.URL.Query()
 	flash := query.Get("flash")
 	framed := query.Get("frame") == "1"

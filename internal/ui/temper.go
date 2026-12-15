@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/matglas/gatehouse/internal/core"
 )
@@ -57,7 +58,9 @@ func (s *Server) journalReport() core.VerifyReport {
 		return c.report
 	}
 
+	start := time.Now()
 	report := core.VerifyJournal(path, core.VerifyOptions{Policy: core.DefaultJournalPolicy()})
+	core.TraceDuration("journal.verify", start)
 	s.temperCache = &temperCacheEntry{
 		journal: journalInfo,
 		head:    headInfo,

@@ -140,6 +140,8 @@ func AppendJournal(entry JournalEntry, file string) (JournalEntry, error) {
 // directory so separate processes cannot choose the same seq. journalMu keeps
 // goroutines in this process from spinning on the directory.
 func AppendJournalWithPolicy(entry JournalEntry, file string, policy JournalPolicy) (JournalEntry, error) {
+	start := time.Now()
+	defer TraceDuration("journal.append", start)
 	journalMu.Lock()
 	defer journalMu.Unlock()
 

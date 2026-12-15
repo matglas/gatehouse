@@ -531,7 +531,9 @@ func clockOfTs(ts string) string {
 }
 
 func (s *Server) basePage(r *http.Request, title, active, csp string) pageData {
+	start := time.Now()
 	views := s.store.Views()
+	defer core.TraceDuration("ui.basePage "+title, start)
 	c := core.CountsOf(views)
 	var oldest int64
 	anyRunning := false
@@ -654,6 +656,8 @@ func findView(views []core.Request, id string) (core.Request, bool) {
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data pageData) {
+	start := time.Now()
+	defer core.TraceDuration("ui.render "+name, start)
 	var buf bytes.Buffer
 	if err := templates.ExecuteTemplate(&buf, name, data); err != nil {
 		log.Printf("gatehouse ui: render %s: %v", name, err)
