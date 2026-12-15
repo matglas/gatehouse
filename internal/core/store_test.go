@@ -977,18 +977,23 @@ func TestViewsCacheInvalidatesOnDiskChange(t *testing.T) {
 		t.Fatalf("views after SaveStatus = %+v", views)
 	}
 
-	// A direct on-disk rewrite must also invalidate the cache.
+	// An external atomic rewrite (as another process would do) must also
+	// invalidate the cache.
 	path := filepath.Join(s.Paths().Status, "GH-1.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw = []byte(strings.Replace(string(raw), `"denied"`, `"cancelled"`, 1))
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
 		t.Fatal(err)
 	}
 	if views = s.Views(); len(views) != 1 || views[0].State != StateCancelled {
-		t.Fatalf("views after direct rewrite = %+v", views)
+		t.Fatalf("views after external rewrite = %+v", views)
 	}
 }
 

@@ -375,6 +375,111 @@ func VerifyJournal(file string, opts VerifyOptions) VerifyReport {
 	return report
 }
 
+// VerifyJournalAppended incrementally verifies the bytes appended after
+// oldSize, reusing a previous shallow report whose head anchored the last seq.
+// It refuses (ok=false) when the journal was rewritten, shrunk, or contains a
+// checkpoint/fold record so the caller can fall back to VerifyJournal.
+func VerifyJournalAppended(prev VerifyReport, file string, oldSize int64, opts VerifyOptions) (VerifyReport, int64, bool) {
+	if !prev.OK || oldSize <= 0 || prev.Head == nil ||
+		prev.Head.Seq != prev.LastSeq || prev.Head.Hash == "" {
+		return VerifyReport{}, 0, false
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return VerifyReport{}, 0, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() <= oldSize {
+		return VerifyReport{}, 0, false
+	}
+	size := info.Size()
+	var one [1]byte
+	if _, err := f.ReadAt(one[:], oldSize-1); err != nil || one[0] != '\n' {
+		return VerifyReport{}, 0, false
+	}
+	buf := make([]byte, size-oldSize)
+	if _, err := f.ReadAt(buf, oldSize); err != nil {
+		return VerifyReport{}, 0, false
+	}
+	if len(buf) == 0 || buf[len(buf)-1] != '\n' {
+		return VerifyReport{}, 0, false
+	}
+	after, err := f.Stat()
+	if err != nil || after.Size() != size {
+		return VerifyReport{}, 0, false
+	}
+	lines := splitJournalLines(string(buf))
+	if len(lines) == 0 {
+		return VerifyReport{}, 0, false
+	}
+
+	report := prev
+	report.Problems = append([]string(nil), prev.Problems...)
+	report.Warnings = append([]string(nil), prev.Warnings...)
+	report.Folded = append([]FoldedSegment(nil), prev.Folded...)
+	if prev.Head != nil {
+		h := *prev.Head
+		report.Head = &h
+	}
+	prevSeq := report.LastSeq
+	runningHash := prev.Head.Hash
+	for _, line := range lines {
+		rawMap, mapErr := decodeJournalMap([]byte(line))
+		var entry JournalEntry
+		entryErr := json.Unmarshal([]byte(line), &entry)
+		if mapErr != nil || entryErr != nil {
+			return VerifyReport{}, 0, false
+		}
+		if entry.V != JournalVersion || entry.Hash == "" ||
+			entry.Type == JournalCheckpointType || entry.Type == JournalFoldType ||
+			entry.Type == JournalGenesisType {
+			return VerifyReport{}, 0, false
+		}
+		if entry.Seq != prevSeq+1 {
+			if entry.Seq <= prevSeq {
+				report.problem("duplicate seq %d", entry.Seq)
+			} else {
+				report.problem("seq %d does not follow %d", entry.Seq, prevSeq)
+			}
+			report.OK = false
+			return report, size, true
+		}
+		if entry.Prev != runningHash {
+			report.problem("seq %d prev does not match the previous hash", entry.Seq)
+			report.OK = false
+			return report, size, true
+		}
+		if computed := hashJournalMap(rawMap); computed != entry.Hash {
+			report.problem("seq %d hash mismatch", entry.Seq)
+			report.OK = false
+			return report, size, true
+		}
+		report.Entries++
+		report.Chained++
+		if report.LastSeq == 0 {
+			report.FirstSeq = entry.Seq
+		}
+		report.LastSeq = entry.Seq
+		prevSeq = entry.Seq
+		runningHash = entry.Hash
+	}
+
+	head, ok := readJournalHead(file)
+	if !ok || head.Seq != report.LastSeq || head.Hash != runningHash {
+		return VerifyReport{}, 0, false
+	}
+	if head.Seq <= 0 || head.Hash == "" {
+		report.problem("journal head is empty")
+	}
+	h := head
+	report.Head = &h
+	report.HeadChecked = true
+	report.OK = len(report.Problems) == 0
+	_ = opts
+	return report, size, true
+}
+
 func verifyCheckpointRoot(report *VerifyReport, entry JournalEntry, pending []journalRecord, known map[int64]string) {
 	if len(pending) == 0 {
 		return

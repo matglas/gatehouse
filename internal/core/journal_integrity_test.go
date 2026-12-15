@@ -39,6 +39,63 @@ func TestVerifyFreshJournal(t *testing.T) {
 	}
 }
 
+func TestVerifyJournalAppendedMatchesFull(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "journal.jsonl")
+	policy := JournalPolicy{CheckpointEvery: 100, FoldAfter: MinJournalFoldAfter, Dev: true}
+	for i := 0; i < 3; i++ {
+		appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Subject: "GH-1"}, policy)
+	}
+	oldInfo, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := VerifyJournal(file, VerifyOptions{Policy: policy})
+	if !prev.OK {
+		t.Fatalf("initial verify: %+v", prev.Problems)
+	}
+	appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Subject: "GH-1"}, policy)
+
+	inc, size, ok := VerifyJournalAppended(prev, file, oldInfo.Size(), VerifyOptions{Policy: policy})
+	if !ok {
+		t.Fatal("incremental verification refused a plain append")
+	}
+	newInfo, err := os.Stat(file)
+	if err != nil || size != newInfo.Size() {
+		t.Fatalf("incremental size = %d, want %d (%v)", size, newInfo.Size(), err)
+	}
+	full := VerifyJournal(file, VerifyOptions{Policy: policy})
+	if inc.OK != full.OK || inc.Entries != full.Entries || inc.LastSeq != full.LastSeq ||
+		inc.Checkpoints != full.Checkpoints || inc.Head == nil || full.Head == nil ||
+		inc.Head.Seq != full.Head.Seq || inc.Head.Hash != full.Head.Hash {
+		t.Fatalf("incremental = %+v, full = %+v", inc, full)
+	}
+}
+
+func TestVerifyJournalAppendedDetectsTamper(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "journal.jsonl")
+	policy := JournalPolicy{CheckpointEvery: 100, FoldAfter: MinJournalFoldAfter, Dev: true}
+	for i := 0; i < 3; i++ {
+		appendTest(t, file, JournalEntry{Type: "test", Actor: "tester"}, policy)
+	}
+	oldInfo, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := VerifyJournal(file, VerifyOptions{Policy: policy})
+	raw := mustRead(t, file)
+	lines := splitJournalLines(string(raw))
+	if err := os.WriteFile(file, append(raw, []byte(lines[0]+"\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, _, ok := VerifyJournalAppended(prev, file, oldInfo.Size(), VerifyOptions{Policy: policy})
+	if !ok {
+		t.Fatal("incremental verifier did not inspect the appended tamper")
+	}
+	if report.OK || !containsProblem(report, "duplicate seq") {
+		t.Fatalf("appended duplicate verified: %+v", report)
+	}
+}
+
 func TestVerifyDetectsEditedLine(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "journal.jsonl")
 	appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Subject: "GH-1", Payload: map[string]any{"n": "one"}}, JournalPolicy{})

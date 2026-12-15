@@ -26,11 +26,16 @@ type temperStatus struct {
 // identity it observed. Every render checks the identity first, so a journal
 // or head that changed underneath the cache forces a fresh verification.
 type temperCacheEntry struct {
-	journal os.FileInfo
-	head    os.FileInfo
-	headRaw string
-	report  core.VerifyReport
-	status  temperStatus
+	journal      os.FileInfo
+	head         os.FileInfo
+	headRaw      string
+	verifiedSize int64
+	report       core.VerifyReport
+	status       temperStatus
+}
+
+func sameFileObject(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b)
 }
 
 func sameFileIdentity(a, b os.FileInfo) bool {
@@ -40,8 +45,13 @@ func sameFileIdentity(a, b os.FileInfo) bool {
 	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
-// journalReport verifies the journal shallowly, reusing the cached report only
-// while both the journal and its head anchor are unchanged.
+func verifiedSizeMatches(verified int64, info os.FileInfo) bool {
+	if info == nil {
+		return verified == 0
+	}
+	return verified == info.Size()
+}
+
 func (s *Server) journalReport() core.VerifyReport {
 	path := s.store.Paths().Journal
 	headPath := filepath.Join(filepath.Dir(path), "journal.head.json")
@@ -51,22 +61,46 @@ func (s *Server) journalReport() core.VerifyReport {
 
 	s.temperMu.Lock()
 	defer s.temperMu.Unlock()
+	opts := core.VerifyOptions{Policy: core.DefaultJournalPolicy()}
 	if c := s.temperCache; c != nil &&
 		sameFileIdentity(c.journal, journalInfo) &&
+		verifiedSizeMatches(c.verifiedSize, journalInfo) &&
 		sameFileIdentity(c.head, headInfo) &&
 		c.headRaw == string(headRaw) {
 		return c.report
 	}
+	if c := s.temperCache; c != nil && journalInfo != nil &&
+		sameFileObject(c.journal, journalInfo) &&
+		journalInfo.Size() > c.verifiedSize {
+		start := time.Now()
+		if report, size, ok := core.VerifyJournalAppended(c.report, path, c.verifiedSize, opts); ok {
+			core.TraceDuration("journal.verify.append", start)
+			s.temperCache = &temperCacheEntry{
+				journal:      journalInfo,
+				head:         headInfo,
+				headRaw:      string(headRaw),
+				verifiedSize: size,
+				report:       report,
+				status:       temperStatusOf(report),
+			}
+			return report
+		}
+	}
 
 	start := time.Now()
-	report := core.VerifyJournal(path, core.VerifyOptions{Policy: core.DefaultJournalPolicy()})
+	report := core.VerifyJournal(path, opts)
 	core.TraceDuration("journal.verify", start)
+	var verifiedSize int64
+	if journalInfo != nil {
+		verifiedSize = journalInfo.Size()
+	}
 	s.temperCache = &temperCacheEntry{
-		journal: journalInfo,
-		head:    headInfo,
-		headRaw: string(headRaw),
-		report:  report,
-		status:  temperStatusOf(report),
+		journal:      journalInfo,
+		head:         headInfo,
+		headRaw:      string(headRaw),
+		verifiedSize: verifiedSize,
+		report:       report,
+		status:       temperStatusOf(report),
 	}
 	return report
 }

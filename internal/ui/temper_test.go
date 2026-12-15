@@ -55,6 +55,13 @@ func TestTemperCacheInvalidatesAfterTamper(t *testing.T) {
 		t.Fatalf("warm inbox missing ok temper status (status %d)", status)
 	}
 
+	// Appending a valid line exercises the incremental verifier.
+	ts.create(t, "ses-temper-cache-2", nil)
+	status, html, _ = ts.get(t, "/")
+	if status != http.StatusOK || !strings.Contains(html, `class="temper ok"`) {
+		t.Fatalf("incrementally verified inbox missing ok temper status (status %d)", status)
+	}
+
 	path := ts.store.Paths().Journal
 	raw, err := os.ReadFile(path)
 	if err != nil {

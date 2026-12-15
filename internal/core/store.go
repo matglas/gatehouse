@@ -33,9 +33,24 @@ type Store struct {
 	viewCache *viewsCacheEntry
 }
 
+type cachedRequestFile struct {
+	size int64
+	mod  int64
+	rec  RequestRecord
+}
+
+type cachedStatusFile struct {
+	size int64
+	mod  int64
+	st   StatusRecord
+}
+
 type viewsCacheEntry struct {
-	key   string
-	views []Request
+	reqStamp    string
+	statusStamp string
+	views       []Request
+	requests    map[string]cachedRequestFile
+	statuses    map[string]cachedStatusFile
 }
 
 // New creates a Store rooted at root using the given default nono profile.
@@ -1230,24 +1245,68 @@ func (s *Store) viewWithStatusLocked(record RequestRecord, status *StatusRecord)
 	return view
 }
 
-// dirRevision fingerprints the JSON file names, sizes, and mtimes in dir.
-func dirRevision(dir string) string {
-	entries, err := os.ReadDir(dir)
+// dirStamp fingerprints a state directory cheaply. Store writes replace files
+// atomically with rename, which updates the directory mtime and size.
+func dirStamp(dir string) string {
+	info, err := os.Stat(dir)
 	if err != nil {
 		return "error:" + err.Error()
 	}
-	var b strings.Builder
+	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
+}
+
+func loadRequestCache(dir string, prev map[string]cachedRequestFile) map[string]cachedRequestFile {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return map[string]cachedRequestFile{}
+	}
+	out := make(map[string]cachedRequestFile, len(entries))
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		fmt.Fprintf(&b, "%s:%d:%d;", e.Name(), info.Size(), info.ModTime().UnixNano())
+		size, mod := info.Size(), info.ModTime().UnixNano()
+		if old, ok := prev[name]; ok && old.size == size && old.mod == mod {
+			out[name] = old
+			continue
+		}
+		if rec, ok := readJSON[RequestRecord](filepath.Join(dir, name)); ok {
+			out[name] = cachedRequestFile{size: size, mod: mod, rec: rec}
+		}
 	}
-	return b.String()
+	return out
+}
+
+func loadStatusCache(dir string, prev map[string]cachedStatusFile) map[string]cachedStatusFile {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return map[string]cachedStatusFile{}
+	}
+	out := make(map[string]cachedStatusFile, len(entries))
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		size, mod := info.Size(), info.ModTime().UnixNano()
+		if old, ok := prev[name]; ok && old.size == size && old.mod == mod {
+			out[name] = old
+			continue
+		}
+		if st, ok := readJSON[StatusRecord](filepath.Join(dir, name)); ok {
+			out[name] = cachedStatusFile{size: size, mod: mod, st: st}
+		}
+	}
+	return out
 }
 
 func cloneRequestView(v Request) Request {
@@ -1311,24 +1370,64 @@ func (s *Store) Views() []Request {
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	key := dirRevision(s.p.Requests) + "\x00" + dirRevision(s.p.Status)
-	if s.viewCache != nil && s.viewCache.key == key {
+	reqStamp := dirStamp(s.p.Requests)
+	statusStamp := dirStamp(s.p.Status)
+	if s.viewCache != nil && s.viewCache.reqStamp == reqStamp && s.viewCache.statusStamp == statusStamp {
 		hit = true
 		count = len(s.viewCache.views)
 		return cloneRequestViews(s.viewCache.views)
 	}
 
-	requests := s.allRequestsLocked()
+	prev := s.viewCache
+	var requests map[string]cachedRequestFile
+	if prev != nil {
+		requests = prev.requests
+	}
+	if prev == nil || prev.reqStamp != reqStamp {
+		var prevReqs map[string]cachedRequestFile
+		if prev != nil {
+			prevReqs = prev.requests
+		}
+		requests = loadRequestCache(s.p.Requests, prevReqs)
+	}
+	var statuses map[string]cachedStatusFile
+	if prev != nil {
+		statuses = prev.statuses
+	}
+	if prev == nil || prev.statusStamp != statusStamp {
+		var prevStats map[string]cachedStatusFile
+		if prev != nil {
+			prevStats = prev.statuses
+		}
+		statuses = loadStatusCache(s.p.Status, prevStats)
+	}
+
+	names := make([]string, 0, len(requests))
+	for name := range requests {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	out := make([]Request, 0, len(requests))
-	for _, r := range requests {
-		st := s.statusLocked(r.ID)
+	for _, name := range names {
+		rec := requests[name].rec
+		var st *StatusRecord
+		if entry, ok := statuses[rec.ID+".json"]; ok {
+			v := entry.st
+			st = &v
+		}
 		if st != nil && st.State == StateSuperseded {
 			continue
 		}
-		out = append(out, s.viewWithStatusLocked(r, st))
+		out = append(out, s.viewWithStatusLocked(rec, st))
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Created > out[j].Created })
-	s.viewCache = &viewsCacheEntry{key: key, views: cloneRequestViews(out)}
+	s.viewCache = &viewsCacheEntry{
+		reqStamp:    reqStamp,
+		statusStamp: statusStamp,
+		views:       cloneRequestViews(out),
+		requests:    requests,
+		statuses:    statuses,
+	}
 	count = len(out)
 	return out
 }
