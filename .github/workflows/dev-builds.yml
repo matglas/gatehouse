@@ -1,0 +1,92 @@
+name: Development builds
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Nightly at 03:17 UTC.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || format('dev-{0}', github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  build:
+    name: ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.24"
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Compute version
+        id: meta
+        run: |
+          short_sha="${GITHUB_SHA::7}"
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            version="nightly-$(date -u +%Y%m%d)-${short_sha}"
+            retention=7
+          else
+            version="dev-${short_sha}"
+            retention=1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "retention=${retention}" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          CGO_ENABLED=0 go build -mod=vendor -trimpath \
+            -ldflags "-X main.version=${VERSION}" \
+            -o "dist/gatehouse-${VERSION}-${GOOS}-${GOARCH}/gatehouse" \
+            ./cmd/gatehouse
+          CGO_ENABLED=0 go build -mod=vendor -trimpath \
+            -o "dist/gatehouse-${VERSION}-${GOOS}-${GOARCH}/gatehouse-passphrase" \
+            ./cmd/gatehouse-passphrase
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          dir="gatehouse-${VERSION}-${GOOS}-${GOARCH}"
+          tar -C "dist/${dir}" -czf "dist/${dir}.tar.gz" gatehouse gatehouse-passphrase
+          (cd dist && sha256sum "${dir}.tar.gz" > "${dir}.tar.gz.sha256")
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.meta.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+          retention-days: ${{ steps.meta.outputs.retention }}
+          if-no-files-found: error
