@@ -74,11 +74,15 @@ func (s *Server) handleConn(conn net.Conn) {
 	}
 }
 
-func (s *Server) rpc(line []byte) any {
+func (s *Server) rpc(line []byte) (reply any) {
+	start := time.Now()
+	op := "parse"
+	defer func() { core.TraceDuration("rpc op="+op, start) }()
 	var msg rpcMsg
 	if err := json.Unmarshal(line, &msg); err != nil {
 		return rpcErr(err.Error(), core.ExitInvalid)
 	}
+	op = msg.Op
 
 	switch msg.Op {
 	case "hello":

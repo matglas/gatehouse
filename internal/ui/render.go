@@ -537,7 +537,9 @@ func clockOfTs(ts string) string {
 }
 
 func (s *Server) basePage(r *http.Request, title, active, csp string) pageData {
+	start := time.Now()
 	views := s.store.Views()
+	defer core.TraceDuration("ui.basePage "+title, start)
 	c := core.CountsOf(views)
 	var oldest int64
 	anyRunning := false
@@ -662,6 +664,8 @@ func findView(views []core.Request, id string) (core.Request, bool) {
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data pageData) {
+	start := time.Now()
+	defer core.TraceDuration("ui.render "+name, start)
 	var buf bytes.Buffer
 	if err := templates.ExecuteTemplate(&buf, name, data); err != nil {
 		log.Printf("gatehouse ui: render %s: %v", name, err)
@@ -826,7 +830,7 @@ func (s *Server) renderAudit(w http.ResponseWriter, r *http.Request, flash strin
 	data := s.basePage(r, "Audit", "audit", cspHTML)
 	data.Flash = flash
 	data.Audit = reversed
-	data.AuditHealth = core.VerifyJournal(s.store.Paths().Journal, core.VerifyOptions{Policy: core.DefaultJournalPolicy()})
+	data.AuditHealth = s.journalReport()
 	s.render(w, http.StatusOK, "audit.html", data)
 }
 
@@ -886,7 +890,7 @@ func (s *Server) renderMobileAudit(w http.ResponseWriter, r *http.Request, frame
 	data.Flash = flash
 	data.Framed = framed
 	data.Audit = reversed
-	data.AuditHealth = core.VerifyJournal(s.store.Paths().Journal, core.VerifyOptions{Policy: core.DefaultJournalPolicy()})
+	data.AuditHealth = s.journalReport()
 	s.render(w, http.StatusOK, "mobile_audit.html", data)
 }
 

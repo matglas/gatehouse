@@ -198,6 +198,11 @@ type Server struct {
 	// outputWaits is the in-memory retrieval-approval window armed by
 	// `gatehouse wait --output`.
 	outputWaits *outputWaits
+
+	// temperCache holds the last shallow journal verification, keyed to the
+	// journal and head files' identity so any change invalidates it.
+	temperMu    sync.Mutex
+	temperCache *temperCacheEntry
 }
 
 // New builds a UI server over store. Zero values in cfg fall back to the same
@@ -812,7 +817,11 @@ func (s *Server) handler() http.Handler {
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	path := r.URL.Path
+	if path != "/styles.css" && path != "/mobile.css" && path != "/favicon.svg" && path != "/favicon.ico" {
+		defer core.TraceDuration("http "+r.Method+" "+path, start)
+	}
 	query := r.URL.Query()
 	flash := query.Get("flash")
 	framed := query.Get("frame") == "1"

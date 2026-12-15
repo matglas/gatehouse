@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newStore(t *testing.T) *Store {
@@ -948,6 +949,107 @@ func TestTerminalAndExitCodes(t *testing.T) {
 		if got := ExitFor(state); got != want {
 			t.Errorf("ExitFor(%s) = %d, want %d", state, got, want)
 		}
+	}
+}
+
+func TestViewsCacheInvalidatesOnDiskChange(t *testing.T) {
+	s := newStore(t)
+	if err := s.AppendSyntheticRequest(
+		RequestRecord{ID: "GH-1", Created: nowMs()},
+		StatusRecord{ID: "GH-1", State: StateApproved, Updated: nowMs()},
+	); err != nil {
+		t.Fatal(err)
+	}
+	views := s.Views()
+	if len(views) != 1 || views[0].State != StateApproved {
+		t.Fatalf("initial views = %+v", views)
+	}
+	// Mutating a returned view must not corrupt the cache.
+	views[0].Thread = append(views[0].Thread, Message{Who: "agent", Text: "mutated"})
+	if again := s.Views(); len(again) != 1 || len(again[0].Thread) != 0 {
+		t.Fatalf("cached view was mutated through a returned copy: %+v", again)
+	}
+
+	if err := s.SaveStatus(StatusRecord{ID: "GH-1", State: StateDenied, Updated: nowMs() + 1}); err != nil {
+		t.Fatal(err)
+	}
+	if views = s.Views(); len(views) != 1 || views[0].State != StateDenied {
+		t.Fatalf("views after SaveStatus = %+v", views)
+	}
+
+	// An external atomic rewrite (as another process would do) must also
+	// invalidate the cache.
+	path := filepath.Join(s.Paths().Status, "GH-1.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = []byte(strings.Replace(string(raw), `"denied"`, `"cancelled"`, 1))
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	if views = s.Views(); len(views) != 1 || views[0].State != StateCancelled {
+		t.Fatalf("views after external rewrite = %+v", views)
+	}
+}
+
+func TestViewsProceedDuringJournalWrite(t *testing.T) {
+	s := newStore(t)
+	if err := s.AppendSyntheticRequest(
+		RequestRecord{ID: "GH-1", Created: nowMs()},
+		StatusRecord{ID: "GH-1", State: StateApproved, Updated: nowMs()},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold the journal lock so the next append blocks in journalMu after the
+	// status write. Views() must still return while that writer is parked.
+	journalMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			journalMu.Unlock()
+		}
+	}()
+	done := make(chan error, 1)
+	go func() { done <- s.ExpireOverdue() }()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		raw, err := os.ReadFile(filepath.Join(s.Paths().Status, "GH-1.json"))
+		if err == nil && strings.Contains(string(raw), `"state": "expired"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("writer never wrote the expired status")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	viewsDone := make(chan int, 1)
+	go func() { viewsDone <- len(s.Views()) }()
+	select {
+	case n := <-viewsDone:
+		if n != 1 {
+			t.Fatalf("views = %d, want 1", n)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Views blocked behind the journal write")
+	}
+
+	journalMu.Unlock()
+	locked = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("expire: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expire did not finish after releasing the journal lock")
 	}
 }
 

@@ -39,6 +39,63 @@ func TestVerifyFreshJournal(t *testing.T) {
 	}
 }
 
+func TestVerifyJournalAppendedMatchesFull(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "journal.jsonl")
+	policy := JournalPolicy{CheckpointEvery: 100, FoldAfter: MinJournalFoldAfter, Dev: true}
+	for i := 0; i < 3; i++ {
+		appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Subject: "GH-1"}, policy)
+	}
+	oldInfo, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := VerifyJournal(file, VerifyOptions{Policy: policy})
+	if !prev.OK {
+		t.Fatalf("initial verify: %+v", prev.Problems)
+	}
+	appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Subject: "GH-1"}, policy)
+
+	inc, size, ok := VerifyJournalAppended(prev, file, oldInfo.Size(), VerifyOptions{Policy: policy})
+	if !ok {
+		t.Fatal("incremental verification refused a plain append")
+	}
+	newInfo, err := os.Stat(file)
+	if err != nil || size != newInfo.Size() {
+		t.Fatalf("incremental size = %d, want %d (%v)", size, newInfo.Size(), err)
+	}
+	full := VerifyJournal(file, VerifyOptions{Policy: policy})
+	if inc.OK != full.OK || inc.Entries != full.Entries || inc.LastSeq != full.LastSeq ||
+		inc.Checkpoints != full.Checkpoints || inc.Head == nil || full.Head == nil ||
+		inc.Head.Seq != full.Head.Seq || inc.Head.Hash != full.Head.Hash {
+		t.Fatalf("incremental = %+v, full = %+v", inc, full)
+	}
+}
+
+func TestVerifyJournalAppendedDetectsTamper(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "journal.jsonl")
+	policy := JournalPolicy{CheckpointEvery: 100, FoldAfter: MinJournalFoldAfter, Dev: true}
+	for i := 0; i < 3; i++ {
+		appendTest(t, file, JournalEntry{Type: "test", Actor: "tester"}, policy)
+	}
+	oldInfo, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := VerifyJournal(file, VerifyOptions{Policy: policy})
+	raw := mustRead(t, file)
+	lines := splitJournalLines(string(raw))
+	if err := os.WriteFile(file, append(raw, []byte(lines[0]+"\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, _, ok := VerifyJournalAppended(prev, file, oldInfo.Size(), VerifyOptions{Policy: policy})
+	if !ok {
+		t.Fatal("incremental verifier did not inspect the appended tamper")
+	}
+	if report.OK || !containsProblem(report, "duplicate seq") {
+		t.Fatalf("appended duplicate verified: %+v", report)
+	}
+}
+
 func TestVerifyDetectsEditedLine(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "journal.jsonl")
 	appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Subject: "GH-1", Payload: map[string]any{"n": "one"}}, JournalPolicy{})
@@ -260,6 +317,83 @@ func TestFoldKeepsCheckpointAndProofs(t *testing.T) {
 	}
 	if again := VerifyJournal(file, VerifyOptions{}); again.Folds != 1 {
 		t.Fatalf("second fold wrote %d fold records", again.Folds)
+	}
+}
+
+func TestFoldTickerSkipsWhenNothingDue(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "journal.jsonl")
+	policy := JournalPolicy{CheckpointEvery: 2, FoldAfter: MinJournalFoldAfter, Dev: true}
+	for i := 0; i < 2; i++ {
+		appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Ts: isoTimestamp(time.Now())}, policy)
+	}
+	head, ok := readJournalHead(file)
+	if !ok || !head.HasFoldCandidate {
+		t.Fatalf("head = %+v (ok %v), want a recent fold candidate", head, ok)
+	}
+	time.Sleep(2 * time.Millisecond)
+
+	folded, err := FoldJournal(file, policy)
+	if err != nil || folded != 0 {
+		t.Fatalf("fold = %d, %v", folded, err)
+	}
+	after, ok := readJournalHead(file)
+	if !ok {
+		t.Fatal("head disappeared")
+	}
+	if after.Updated != head.Updated {
+		t.Fatalf("no-op fold rewrote the head: %q -> %q", head.Updated, after.Updated)
+	}
+}
+
+func TestFoldPersistsMetadataAfterScan(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "journal.jsonl")
+	policy := JournalPolicy{CheckpointEvery: 2, FoldAfter: MinJournalFoldAfter, Dev: true}
+	for i := 0; i < 2; i++ {
+		appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Ts: isoTimestamp(time.Now())}, policy)
+	}
+	// Simulate an older head without fold metadata.
+	head, ok := readJournalHead(file)
+	if !ok {
+		t.Fatal("missing head")
+	}
+	legacyHead := JournalHead{Seq: head.Seq, Hash: head.Hash, Ts: head.Ts, Updated: head.Updated}
+	if err := writeJSONAtomic(headPath(file), legacyHead); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := FoldJournal(file, policy); err != nil {
+		t.Fatalf("fold: %v", err)
+	}
+	after, ok := readJournalHead(file)
+	if !ok || after.MetaVersion < journalMetaVersion || !after.HasFoldCandidate {
+		t.Fatalf("head metadata was not repaired: %+v (ok %v)", after, ok)
+	}
+}
+
+func TestFoldClearsCandidateMetadata(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "journal.jsonl")
+	policy := JournalPolicy{CheckpointEvery: 2, FoldAfter: MinJournalFoldAfter, Dev: true}
+	old := isoTimestamp(time.Now().Add(-72 * time.Hour))
+	for i := 0; i < 2; i++ {
+		appendTest(t, file, JournalEntry{Type: "test", Actor: "tester", Ts: old}, policy)
+	}
+	if _, err := FoldJournal(file, policy); err != nil {
+		t.Fatalf("fold: %v", err)
+	}
+	head, ok := readJournalHead(file)
+	if !ok {
+		t.Fatal("missing head")
+	}
+	if head.HasFoldCandidate {
+		t.Fatalf("head still records a fold candidate after folding: %+v", head)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if _, err := FoldJournal(file, policy); err != nil {
+		t.Fatalf("second fold: %v", err)
+	}
+	again, _ := readJournalHead(file)
+	if again.Updated != head.Updated {
+		t.Fatalf("fully folded journal was scanned and rewritten: %q -> %q", head.Updated, again.Updated)
 	}
 }
 
