@@ -1,18 +1,16 @@
 # The castle switcher
 
 The gatehouse logo is the castle map: hover it (or focus it with the keyboard) to
-switch to another local tool. Barbican's logo is the same map; both read this
-file. The switcher is **links only**. Gatehouse never proxies another tool,
-because a remote gatehouse session must not become a path into unauthenticated
-loopback services.
+switch to another local tool. The switcher is **links only**. Gatehouse never
+proxies another tool, because a remote gatehouse session must not become a path
+into unauthenticated loopback services.
 
 ## Defaults
 
 ```json
 {
   "tools": [
-    { "name": "gatehouse", "role": "human gate", "url": "/" },
-    { "name": "barbican", "role": "command guard", "url": "http://localhost:4138/" }
+    { "name": "gatehouse", "role": "human gate", "url": "/" }
   ]
 }
 ```
@@ -29,8 +27,7 @@ Create `$XDG_CONFIG_HOME/gatehouse/tools.json` (default
 {
   "tools": [
     { "name": "gatehouse", "role": "human gate", "url": "/" },
-    { "name": "barbican", "role": "command guard", "url": "http://localhost:4138/" },
-    { "name": "armory",   "role": "capabilities",  "url": "https://armory.example/" }
+    { "name": "other", "role": "local tool", "url": "http://localhost:8080/" }
   ]
 }
 ```
@@ -48,14 +45,3 @@ Rules:
 
 The mobile inbox logo links to `/m/tools`, a full-page version of the same list.
 It uses the same remote filtering.
-
-## Barbican
-
-```sh
-cd ~/Projects/barbican
-node src/cli.ts serve            # http://localhost:4138/
-```
-
-`barbican serve` is read-only, binds loopback only, and exposes `report`, `rules`,
-`explain`, and `suggestions`. It never executes a command and never edits a
-policy.
