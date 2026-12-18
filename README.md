@@ -38,10 +38,10 @@ state; nothing was approved.
 ## The castle
 
 The logo is a switcher. Hover it to move between local tools — gatehouse for
-human approval, [barbican](../barbican) for the command policy the agent may use
-without asking. The menu is static links, never a proxy: a remote session cannot
-use gatehouse to reach an unauthenticated loopback service. Configure additional
-tools in `~/.config/gatehouse/tools.json`. See [docs/CASTLE.md](docs/CASTLE.md).
+human approval and any other local tools you configure. The menu is static
+links, never a proxy: a remote session cannot use gatehouse to reach an
+unauthenticated loopback service. Configure additional tools in
+`~/.config/gatehouse/tools.json`. See [docs/CASTLE.md](docs/CASTLE.md).
 
 ## Install
 

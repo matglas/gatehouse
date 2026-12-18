@@ -28,12 +28,9 @@ type toolsConfig struct {
 	} `json:"tools"`
 }
 
-const defaultBarbicanURL = "http://localhost:4138/"
-
 func defaultTools() []toolLink {
 	return []toolLink{
 		{Name: "gatehouse", Role: "human gate", URL: "/", Current: true},
-		{Name: "barbican", Role: "command guard", URL: defaultBarbicanURL},
 	}
 }
 
