@@ -10,21 +10,21 @@ import (
 	"github.com/matglas/gatehouse/internal/core"
 )
 
-// TestSandboxedFDSecretDelivery checks that a password delivered on fd 3
+// TestSandboxedStdinSecretDelivery checks that a password delivered on stdin
 // reaches the inner process through `nono run`. It is opt-in because nono
 // cannot nest inside the nono sandbox used by agent sessions, and CI runners
 // may not have nono installed. Run it outside nono with:
 //
-//	GATEHOUSE_TEST_NONO=1 go test -mod=vendor ./internal/executor -run TestSandboxedFDSecretDelivery -v
-func TestSandboxedFDSecretDelivery(t *testing.T) {
+//	GATEHOUSE_TEST_NONO=1 go test -mod=vendor ./internal/executor -run TestSandboxedStdinSecretDelivery -v
+func TestSandboxedStdinSecretDelivery(t *testing.T) {
 	if os.Getenv("GATEHOUSE_TEST_NONO") == "" {
-		t.Skip("set GATEHOUSE_TEST_NONO=1 and run outside nono to test sandboxed fd delivery")
+		t.Skip("set GATEHOUSE_TEST_NONO=1 and run outside nono to test sandboxed secret delivery")
 	}
 	if _, err := exec.LookPath("nono"); err != nil {
 		t.Fatalf("GATEHOUSE_TEST_NONO=1 needs nono on PATH: %v", err)
 	}
 
-	const sentinel = "SANDBOXED-FD-SECRET-98765"
+	const sentinel = "SANDBOXED-STDIN-SECRET-98765"
 	store := newStore(t)
 	setupExecVault(t, store)
 	meta := createSecretFor(t, store, "db", sentinel)
@@ -32,12 +32,12 @@ func TestSandboxedFDSecretDelivery(t *testing.T) {
 	outDir := t.TempDir()
 	outFile := filepath.Join(outDir, "received")
 	steps := []map[string]any{{
-		"name":  "read fd3 through nono",
-		"run":   []any{"/bin/sh", "-c", `cat <&3 > "$OUTFILE"`},
+		"name":  "read stdin through nono",
+		"run":   []any{"/bin/sh", "-c", `cat > "$OUTFILE"`},
 		"env":   map[string]any{"OUTFILE": outFile},
 		"grant": map[string]any{"write": []any{outDir}},
 		"secrets": []any{map[string]any{
-			"input": "pw", "fd": 3,
+			"input": "pw", "channel": "stdin",
 		}},
 	}}
 	doc := execDoc([]string{"pw"}, steps, map[string]any{
@@ -58,6 +58,6 @@ func TestSandboxedFDSecretDelivery(t *testing.T) {
 		t.Fatalf("read marker: %v", err)
 	}
 	if string(raw) != sentinel {
-		t.Fatalf("fd 3 delivered %q, want sentinel", raw)
+		t.Fatalf("stdin delivered %q, want sentinel", raw)
 	}
 }

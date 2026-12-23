@@ -287,6 +287,13 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 		if err != nil {
 			return nil, invalidf("step %d: %v", i+1, err)
 		}
+		if mode == ModeSandboxed {
+			for _, b := range secretBindings {
+				if !b.Stdin {
+					return nil, invalidf("step %d: sandboxed steps only support stdin secret delivery; use `channel: stdin` (fd delivery is host-only)", i+1)
+				}
+			}
+		}
 		if len(secretBindings) > 0 && m["expect"] != nil {
 			if exp, ok := m["expect"].(map[string]any); ok && exp["stdout_contains"] != nil {
 				return nil, invalidf("step %d: a secret-bearing step cannot require stdout matching", i+1)
