@@ -45,6 +45,13 @@ make build
 `~/.local/state/gatehouse`, the live service, or port 4137. If a test needs a
 sandbox, it uses `GATEHOUSE_STATE` and `PORT=0` with a temporary directory.
 
+The sandboxed secret-descriptor path runs through `nono`, which cannot itself
+run inside the nono sandbox used by agent sessions. Verify it outside nono with:
+
+```sh
+GATEHOUSE_TEST_NONO=1 go test -mod=vendor ./internal/executor -run TestSandboxedFDSecretDelivery -v
+```
+
 For the macOS check (run locally; CI only covers Linux):
 
 ```sh
