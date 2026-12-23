@@ -62,9 +62,9 @@ bytes. You may file and read requests; you never decide.
    session bus). Explain that risk in `rationale`.
 
 **5. Write a `gatehouse: 1` runbook.** JSON or YAML. Required: `summary`,
-`mode`, `steps`. Optional: `rationale`, `cwd`, `ttl`, `profile`,
+`mode`, `steps`. Optional: `rationale`, `cwd`, `ttl`, `profile`, `inputs`,
 `preconditions`; per step: `cwd`, `timeout`, `env`, `grant`, `checkpoint`,
-`retrieve_output`, `inputs`, `expect`. In `grant`, `read`/`write` take
+`retrieve_output`, `inputs`, `secrets`, `expect`. In `grant`, `read`/`write` take
 directories; use `read_files`/`allow_files`/`write_files` for a single file,
 because nono rejects a file path on the directory flags.
 
@@ -116,6 +116,57 @@ continues with **Run · remaining steps**, which starts at the next step as a ne
 single-use decision; the original approval cannot be reused. A checkpoint on the
 final step has no effect. To gate before an irreversible write or egress, put the
 checkpoint on the preceding step.
+
+### Runbook inputs and one-use passwords
+
+Declare user-supplied values under top-level `inputs`. Non-password inputs
+take `string`, `bool`, or `int` and are filled by the human at approval.
+Reference them as typed objects (`{input: name}`) in argv or env; never use
+shell/text interpolation. Use literal values only for things that are not
+user input.
+
+A `password` input has no value and no default in the runbook. Declare the need
+with a clear label; the human creates the secret in the vault and selects it at
+approval. Never ask for a password in the thread, note, rationale, or runbook,
+and never try to read or select the vault entry. Passwords are delivered only
+through a step's `secrets` block. Sandboxed steps use `channel: stdin` (only one
+secret per step); host steps may also use `fd: 3..32`. The same password input
+may be listed on several steps; each gets a fresh copy.
+
+```yaml
+gatehouse: 1
+summary: Seed the staging database with the selected inputs
+rationale: The staging seed needs the database credential, which the human supplies from the vault as a one-use secret.
+mode: sandboxed
+cwd: /srv/app
+ttl: 15m
+inputs:
+  environment:
+    type: string
+    label: Target environment
+    choices: [staging]
+  dry_run:
+    type: bool
+    label: Dry run
+    default: true
+  retries:
+    type: int
+    label: Retry count
+    min: 1
+    max: 3
+    default: 2
+  db_password:
+    type: password
+    label: Staging database password
+steps:
+  - name: Seed staging
+    run: ["/usr/local/bin/seed", "--env", {input: environment}, "--dry-run", {input: dry_run}, "--retries", {input: retries}]
+    timeout: 2m
+    secrets:
+      - input: db_password
+        channel: stdin
+    expect: {exit: 0}
+```
 
 Thresholds to design around:
 
