@@ -77,7 +77,7 @@ steps:
     run: ["/usr/local/bin/verify", "--env", {"input": "environment"}]
     secrets:
       - input: db_password
-        fd: 3
+        channel: stdin
 ```
 
 - `type`: `string`, `bool`, `int`, or `password`.
@@ -90,11 +90,14 @@ steps:
   argv or env values. They are not shell or text interpolation. References in
   cwd, grants, modes, timeouts, or precondition inputs are rejected, as are
   password references in argv, shell source, or environment.
-- `secrets` delivers a password input to a step over `stdin` (the default) or
-  a declared file descriptor `fd` in `3..32`. Several steps of one request may
-  bind the same password input; each delivery decrypts a fresh copy into a
-  locked memory buffer and zeroes it after the child is done. At most one
-  secret may use stdin and each fd may be used once per step.
+- `secrets` delivers a password input to a step over `stdin` (the default).
+  Several steps of one request may bind the same password input; each delivery
+  decrypts a fresh copy into a locked memory buffer and zeroes it after the
+  child is done. Sandboxed steps use stdin only: `nono run` closes inherited
+  descriptors above stdio before starting the command, so `fd` bindings are
+  rejected in sandboxed runbooks. Host-mode steps may instead declare a file
+  descriptor `fd` in `3..32`. At most one secret may use stdin and each fd may
+  be used once per step.
 
 ## Guarantees and limits
 

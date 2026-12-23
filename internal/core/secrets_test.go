@@ -268,6 +268,8 @@ func TestRunbookRejectsPasswordValuesAndForbiddenBindings(t *testing.T) {
 		{"password in env literal interpolation", inputsDoc(t, baseInputs(), step(map[string]any{"env": map[string]any{"PW": "{{input:pw}}"}}), nil), "shell source"},
 		{"secret channel env", inputsDoc(t, baseInputs(), step(map[string]any{"secrets": []any{map[string]any{"input": "pw", "channel": "env"}}}), nil), "channel must be"},
 		{"secret fd low", inputsDoc(t, baseInputs(), step(map[string]any{"secrets": []any{map[string]any{"input": "pw", "fd": 2}}}), nil), "fd must be"},
+		{"sandboxed secret fd", inputsDoc(t, baseInputs(), step(map[string]any{"secrets": []any{map[string]any{"input": "pw", "fd": 3}}}), map[string]any{"mode": "sandboxed"}), "sandboxed steps only support stdin"},
+		{"sandboxed secret fd channel", inputsDoc(t, baseInputs(), step(map[string]any{"secrets": []any{map[string]any{"input": "pw", "channel": "fd", "fd": 3}}}), map[string]any{"mode": "sandboxed"}), "sandboxed steps only support stdin"},
 		{"secret non password", inputsDoc(t, baseInputs(), step(map[string]any{"secrets": []any{map[string]any{"input": "who", "channel": "stdin"}}}), nil), "not a password input"},
 		{"secret duplicate input", inputsDoc(t, baseInputs(), step(map[string]any{"secrets": []any{map[string]any{"input": "pw", "channel": "stdin"}, map[string]any{"input": "pw", "channel": "stdin"}}}), nil), "bound twice"},
 		{"unknown ref", inputsDoc(t, baseInputs(), step(map[string]any{"run": []any{"/bin/echo", map[string]any{"input": "nope"}}}), nil), "not declared"},
