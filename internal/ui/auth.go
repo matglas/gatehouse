@@ -298,6 +298,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		delete(s.sessions, cookie.Value)
 		s.sessionMu.Unlock()
 	}
+	s.clearVaultSession(r)
+	s.clearCookie(w, r, vaultSessionCookieName)
 	s.clearCookie(w, r, sessionCookieName)
 	s.clearCookie(w, r, loginCSRFCookieName)
 	redirect(w, "/login", "")
@@ -323,13 +325,13 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, status int,
 // renderRemoteProof creates one single-use ceremony and renders the no-JS web
 // passphrase form. It never shows Touch ID or a CLI command: a remote human
 // re-enters the shared passphrase for this approval only.
-func (s *Server) renderRemoteProof(w http.ResponseWriter, r *http.Request, req core.Request, verb, note string) {
+func (s *Server) renderRemoteProof(w http.ResponseWriter, r *http.Request, req core.Request, verb, note string, plan confirmPlan) {
 	fromStep, ok := s.confirmFromStep(req, verb)
 	if !ok {
 		redirect(w, "/r/"+req.ID, "refused: nothing to resume")
 		return
 	}
-	cer, ok := s.createTouchCeremony(req, verb, note, fromStep)
+	cer, ok := s.createTouchCeremony(req, verb, note, fromStep, plan)
 	if !ok {
 		redirect(w, "/r/"+req.ID, "refused: the runbook changed or has no remaining steps")
 		return
@@ -405,12 +407,15 @@ func (s *Server) handleExecutionPassphrase(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	res := s.store.Decide(cer.RequestID, core.DecideInput{
-		Verb:          cer.Verb,
-		Note:          cer.Note,
-		Actor:         s.cfg.User,
-		Ceremony:      core.CeremonyPassphrase,
-		ProofVerified: true,
-		Remote:        remote,
+		Verb:                  cer.Verb,
+		Note:                  cer.Note,
+		Actor:                 s.cfg.User,
+		Ceremony:              core.CeremonyPassphrase,
+		ProofVerified:         true,
+		Remote:                remote,
+		InputValues:           cer.InputValues,
+		SecretBindings:        cer.SecretBindings,
+		ExpectedInvocationSha: cer.InvocationSha,
 	})
 	redirectDecide(w, dest, res)
 }

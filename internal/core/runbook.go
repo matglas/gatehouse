@@ -35,6 +35,7 @@ type Normalized struct {
 	TTLMinutes int
 	Steps      []StepSpec
 	Inputs     []string
+	InputSpecs []InputSpec
 	Git        *GitDeclared
 }
 
@@ -120,6 +121,15 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 		return nil, invalidf("`rationale` must be ≤ 4000 characters")
 	}
 
+	inputSpecs, err := ParseInputSpecs(doc["inputs"])
+	if err != nil {
+		return nil, err
+	}
+	inputByName := make(map[string]InputSpec, len(inputSpecs))
+	for _, spec := range inputSpecs {
+		inputByName[spec.Name] = spec
+	}
+
 	modeText, _ := doc["mode"].(string)
 	mode := ExecMode(modeText)
 	if mode != ModeSandboxed && mode != ModeHost {
@@ -172,20 +182,36 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 		}
 
 		var argv []string
+		var argRefs []InputRef
 		switch run := m["run"].(type) {
 		case string:
 			if !truthy(m["shell"]) {
 				return nil, invalidf("step %d: a string `run` requires `shell: true`", i+1)
 			}
+			if err := rejectShellInputRefs(run, i+1, inputByName); err != nil {
+				return nil, err
+			}
 			argv = []string{"/bin/sh", "-c", run}
 		default:
-			if _, ok := asSlice(m["run"]); !ok {
+			rawArgv, ok := asSlice(m["run"])
+			if !ok {
 				return nil, invalidf("step %d: `run` must be an argv list", i+1)
 			}
-			var err error
-			argv, err = stringList(m["run"])
-			if err != nil {
-				return nil, err
+			argv = make([]string, 0, len(rawArgv))
+			for j, item := range rawArgv {
+				literal, ref, err := parseArgTemplate(item, fmt.Sprintf("step %d: run[%d]", i+1, j), inputByName)
+				if err != nil {
+					return nil, err
+				}
+				if ref == "" {
+					if err := rejectShellInputRefs(literal, i+1, inputByName); err != nil {
+						return nil, err
+					}
+				}
+				if ref != "" {
+					argRefs = append(argRefs, InputRef{Index: len(argv), Input: ref})
+				}
+				argv = append(argv, literal)
 			}
 		}
 		if len(argv) == 0 {
@@ -253,9 +279,18 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 			return nil, invalidf("step %d: timeout must be 1s..1800s", i+1)
 		}
 
-		env, err := parseEnv(m["env"])
+		env, envRefs, err := parseEnv(m["env"], i+1, inputByName)
 		if err != nil {
 			return nil, invalidf("step %d: %v", i+1, err)
+		}
+		secretBindings, err := parseSecretBindings(m["secrets"], inputByName)
+		if err != nil {
+			return nil, invalidf("step %d: %v", i+1, err)
+		}
+		if len(secretBindings) > 0 && m["expect"] != nil {
+			if exp, ok := m["expect"].(map[string]any); ok && exp["stdout_contains"] != nil {
+				return nil, invalidf("step %d: a secret-bearing step cannot require stdout matching", i+1)
+			}
 		}
 
 		stepCwd := cwd
@@ -289,6 +324,9 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 			RetrieveOutput: truthy(m["retrieve_output"]),
 			Expect:         parseExpect(m["expect"]),
 			Inputs:         inputs,
+			ArgRefs:        argRefs,
+			EnvRefs:        envRefs,
+			SecretBindings: secretBindings,
 		})
 	}
 
@@ -337,6 +375,12 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 	}
 	ttl = math.Max(1, math.Min(1440, ttl))
 
+	defaults := map[string]string{}
+	for _, spec := range inputSpecs {
+		if spec.Type != InputPassword && spec.Default != nil {
+			defaults[spec.Name] = *spec.Default
+		}
+	}
 	return &Normalized{
 		Summary:    summary,
 		Rationale:  rationale,
@@ -344,10 +388,130 @@ func Normalize(doc RunbookDoc, baseCwd, defaultProfile string) (*Normalized, err
 		Profile:    profile,
 		Cwd:        cwd,
 		TTLMinutes: int(math.Round(ttl)),
-		Steps:      steps,
+		Steps:      MaterializeSteps(steps, defaults),
 		Inputs:     inputs,
+		InputSpecs: inputSpecs,
 		Git:        git,
 	}, nil
+}
+
+func isShellNameStart(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isShellNameChar(b byte) bool {
+	return isShellNameStart(b) || (b >= '0' && b <= '9')
+}
+
+func isShellName(s string) bool {
+	if s == "" || !isShellNameStart(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !isShellNameChar(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// shellInputRefs extracts every identifier referenced by shell/custom
+// interpolation syntax, including every parameter-expansion form:
+// $name, ${name}, ${name:?msg}, ${name@Q}, ${name#pat}, ${name/a/b},
+// ${!name}, ${#name}, ${name[0]}, plus the legacy ${input:name},
+// {{input:name}}, {{name}}, and $input(name) placeholders.
+func shellInputRefs(run string) []string {
+	var refs []string
+	add := func(name string) {
+		if name != "" {
+			refs = append(refs, name)
+		}
+	}
+	for i := 0; i < len(run); {
+		if run[i] == '$' {
+			if strings.HasPrefix(run[i:], "$input(") {
+				j := i + len("$input(")
+				start := j
+				for j < len(run) && isShellNameChar(run[j]) {
+					j++
+				}
+				if j > start && j < len(run) && run[j] == ')' {
+					add(run[start:j])
+					i = j + 1
+					continue
+				}
+			}
+			if i+1 < len(run) && run[i+1] == '{' {
+				j := i + 2
+				for j < len(run) && (run[j] == '!' || run[j] == '#' || run[j] == '%') {
+					j++
+				}
+				if strings.HasPrefix(run[j:], "input:") {
+					k := j + len("input:")
+					start := k
+					for k < len(run) && isShellNameChar(run[k]) {
+						k++
+					}
+					if k > start {
+						add(run[start:k])
+					}
+				} else if j < len(run) && isShellNameStart(run[j]) {
+					start := j
+					for j < len(run) && isShellNameChar(run[j]) {
+						j++
+					}
+					add(run[start:j])
+				}
+				i += 2
+				continue
+			}
+			if i+1 < len(run) && isShellNameStart(run[i+1]) {
+				j := i + 1
+				start := j
+				for j < len(run) && isShellNameChar(run[j]) {
+					j++
+				}
+				add(run[start:j])
+				i = j
+				continue
+			}
+			i++
+			continue
+		}
+		if run[i] == '{' && i+1 < len(run) && run[i+1] == '{' {
+			if end := strings.Index(run[i+2:], "}}"); end >= 0 {
+				inner := strings.TrimSpace(run[i+2 : i+2+end])
+				inner = strings.TrimPrefix(inner, "input:")
+				if isShellName(inner) {
+					add(inner)
+				}
+				i = i + 2 + end + 2
+				continue
+			}
+		}
+		i++
+	}
+	return refs
+}
+
+// rejectShellInputRefs rejects shell-source interpolation syntax that names a
+// declared input. Typed input bindings are whole argv elements, never shell
+// text interpolation; password inputs are never allowed in shell source or
+// literal argv/env strings. Every parameter-expansion operator is rejected,
+// including ${pw:?...}, ${pw@Q}, slicing, replacement, and length/indirect
+// forms.
+func rejectShellInputRefs(run string, step int, specs map[string]InputSpec) error {
+	for _, name := range shellInputRefs(run) {
+		spec, ok := specs[name]
+		if !ok {
+			continue
+		}
+		if spec.Type == InputPassword {
+			return invalidf("step %d: password input %q cannot be interpolated into shell source", step, name)
+		}
+		return invalidf("step %d: input %q must be a typed argv binding, not shell interpolation", step, name)
+	}
+	return nil
 }
 
 // ParseSeconds parses a number of seconds or a duration string such as 30s,
@@ -612,6 +776,34 @@ func RunbookHash(doc RunbookDoc) string {
 	return Sha256(Canonical(doc))
 }
 
+// ApprovalInvocationHash binds the rendered invocation together with the exact
+// typed-input revision, materialized non-secret values, and password-entry
+// bindings. A runbook with no inputs keeps the historical InvocationHash value
+// exactly; any input value or selection change produces a new hash and
+// invalidates the prior approval.
+func ApprovalInvocationHash(requestID string, steps []StepSpec, mode ExecMode, profile string, narrowed bool, inputRevision int, inputValues, secretBindings map[string]string) string {
+	base := InvocationHash(requestID, steps, mode, profile, narrowed)
+	if inputRevision == 0 && len(inputValues) == 0 && len(secretBindings) == 0 {
+		return base
+	}
+	return Sha256(Canonical(map[string]any{
+		"invocation":     base,
+		"inputRevision":  inputRevision,
+		"inputValues":    inputValues,
+		"secretBindings": secretBindings,
+	}))
+}
+
+// InvocationHashFor computes the approved invocation hash for a frozen runbook
+// slice starting at fromStep.
+func (f *FrozenRunbook) InvocationHashFor(requestID string, fromStep int, narrowed bool) string {
+	if fromStep < 0 || fromStep > len(f.Steps) {
+		return ""
+	}
+	return ApprovalInvocationHash(requestID, f.Steps[fromStep:], f.Mode, f.Profile, narrowed,
+		f.InputRevision, f.InputValues, f.SecretBindings)
+}
+
 /* ── small helpers ─────────────────────────────────────── */
 
 func pathArg(p, what string) (string, error) {
@@ -674,23 +866,35 @@ func asSlice(v any) ([]any, bool) {
 	return out, true
 }
 
-func parseEnv(v any) (map[string]string, error) {
+func parseEnv(v any, step int, specs map[string]InputSpec) (map[string]string, map[string]string, error) {
 	if v == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
-		return nil, invalidf("env must be an object of strings")
+		return nil, nil, invalidf("env must be an object of strings or input references")
 	}
 	out := make(map[string]string, len(m))
+	var refs map[string]string
 	for k, val := range m {
-		s, ok := val.(string)
-		if !ok {
-			return nil, invalidf("env values must be strings")
+		literal, ref, err := parseArgTemplate(val, fmt.Sprintf("step %d: env[%s]", step, k), specs)
+		if err != nil {
+			return nil, nil, err
 		}
-		out[k] = s
+		if ref == "" {
+			if err := rejectShellInputRefs(literal, step, specs); err != nil {
+				return nil, nil, err
+			}
+		}
+		out[k] = literal
+		if ref != "" {
+			if refs == nil {
+				refs = make(map[string]string)
+			}
+			refs[k] = ref
+		}
 	}
-	return out, nil
+	return out, refs, nil
 }
 
 func parseExpect(v any) Expect {

@@ -215,6 +215,33 @@
   {{if eq .State "paused"}}<div class="banner"><strong>Paused after the checkpoint step.</strong> The remaining steps need a new response.</div>{{end}}
   <form method="post" action="/r/{{.ID}}/confirm">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    {{if $.InputRows}}
+    <div class="inputs">
+      <h4>Typed inputs</h4>
+      <p class="fine">Values are frozen into the approved revision. Changing any value or secret selection invalidates an earlier approval and requires reapproval. Password inputs never show their value and are delivered only over the declared channel.</p>
+      {{range $.InputRows}}
+      <div class="field">
+        <label for="in-{{.Name}}"><b>{{.Label}}</b> <span class="mono">{{.Name}}</span> · {{.Constraint}}</label>
+        {{if .Description}}<div class="fine">{{.Description}}</div>{{end}}
+        {{if .IsPassword}}
+          <select id="in-{{.Name}}" name="secret_{{.Name}}">
+            <option value="">— select a pending secret —</option>
+            {{range .Options}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.ID}})</option>{{end}}
+          </select>
+          {{if .Missing}}<div class="fine warn">{{if .Options}}select a pending secret for this password input{{else}}no pending secret is available — <a href="/secrets">create one</a> or <a href="/vault">unlock the vault</a>{{end}}</div>{{else if .SelectedSecret}}<div class="fine">currently bound: {{if .Value}}{{.Value}} · {{end}}<span class="mono">{{.SelectedSecret}}</span></div>{{end}}
+        {{else if eq .Type "bool"}}
+          <select id="in-{{.Name}}" name="input_{{.Name}}">
+            <option value="true"{{if eq .Value "true"}} selected{{end}}>true</option>
+            <option value="false"{{if eq .Value "false"}} selected{{end}}>false</option>
+          </select>
+        {{else}}
+          <input id="in-{{.Name}}" type="text" name="input_{{.Name}}" value="{{.Value}}" autocomplete="off" spellcheck="false">
+        {{end}}
+        {{if and (not .IsPassword) .Missing}}<div class="fine warn">a value is required before approval</div>{{end}}
+      </div>
+      {{end}}
+    </div>
+    {{end}}
     <textarea name="note" rows="2" placeholder="optional note back to the agent"></textarea>
     <button class="btn primary{{if eq .Mode "host"}} host{{end}}" name="verb" value="{{primaryVerb .}}" type="submit">
       {{desktopPrimaryLabel .}}

@@ -46,6 +46,7 @@ type stepOutcome struct {
 	stderrTruncated bool
 
 	timedOut bool
+	started  bool
 }
 
 // capture keeps the first outputCap bytes plus a rolling tailCap window while
@@ -118,11 +119,37 @@ func (c *capture) count() int64 {
 	return c.bytes
 }
 
+// wipe zeroes the retained head and tail bytes in place. Used after a
+// secret-bearing step so transient output is released promptly.
+func (c *capture) wipe() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	head := c.head.Bytes()
+	for i := range head {
+		head[i] = 0
+	}
+	c.head.Reset()
+	for i := range c.tail {
+		c.tail[i] = 0
+	}
+	c.tail = nil
+	c.bytes = 0
+}
+
 // runStep spawns argv as a separate process group, captures capped output, and
 // kills the whole group on timeout or context cancellation. When live is not
 // nil it receives the combined rolling tail roughly every liveEvery while the
 // process runs.
 func runStep(ctx context.Context, argv []string, cwd string, env map[string]string, timeoutS int, live func(string)) stepOutcome {
+	return runStepWithDelivery(ctx, argv, cwd, env, timeoutS, live, nil, false)
+}
+
+// runStepWithDelivery is runStep plus just-in-time secret delivery. A stdin
+// secret is written through the child's stdin; fd secrets are piped to the
+// declared descriptor (fd >= 3) via ExtraFiles. No secret is ever in argv,
+// environment, or files. When discardOutput is set, captured output is wiped
+// in memory after the process ends and no output strings/bytes are returned.
+func runStepWithDelivery(ctx context.Context, argv []string, cwd string, env map[string]string, timeoutS int, live func(string), delivery *stepDelivery, discardOutput bool) stepOutcome {
 	started := time.Now()
 	if len(argv) == 0 {
 		return stepOutcome{exit: 127, stderr: "could not launch: empty command"}
@@ -139,12 +166,76 @@ func runStep(ctx context.Context, argv []string, cwd string, env map[string]stri
 	cmd.Stderr = errOut
 	configureProcess(cmd)
 
+	var fdWriters map[int]*os.File
+	var closeAfterStart []*os.File
+	if delivery != nil {
+		if delivery.StdinSet {
+			// bytes.Reader reads the locked buffer; the executor zeroes it only
+			// after Wait completes, so the copy goroutine is finished.
+			cmd.Stdin = bytes.NewReader(delivery.Stdin)
+		}
+		if len(delivery.FDs) > 0 {
+			maxFD := 0
+			for fd := range delivery.FDs {
+				if fd > maxFD {
+					maxFD = fd
+				}
+			}
+			files := make([]*os.File, maxFD-2)
+			fdWriters = make(map[int]*os.File, len(delivery.FDs))
+			for i := range files {
+				f, err := os.Open(os.DevNull)
+				if err != nil {
+					closeExtraFiles(files, fdWriters, nil)
+					return stepOutcome{exit: 127, stderr: "could not launch: " + err.Error()}
+				}
+				files[i] = f
+			}
+			for fd := range delivery.FDs {
+				r, w, err := os.Pipe()
+				if err != nil {
+					closeExtraFiles(files, fdWriters, nil)
+					return stepOutcome{exit: 127, stderr: "could not launch: " + err.Error()}
+				}
+				// Replace the /dev/null placeholder in this slot.
+				if old := files[fd-3]; old != nil {
+					_ = old.Close()
+				}
+				files[fd-3] = r
+				fdWriters[fd] = w
+			}
+			cmd.ExtraFiles = files
+			for _, f := range files {
+				if f != nil {
+					closeAfterStart = append(closeAfterStart, f)
+				}
+			}
+		}
+	}
+
 	if err := cmd.Start(); err != nil {
+		closeExtraFiles(nil, fdWriters, closeAfterStart)
 		return stepOutcome{
 			exit:   127,
 			ms:     time.Since(started).Milliseconds(),
 			stderr: "could not launch: " + err.Error(),
 		}
+	}
+
+	// The child holds its own copies now; close the parent's read ends and
+	// placeholder descriptors so writers get EPIPE when the child exits.
+	for _, f := range closeAfterStart {
+		_ = f.Close()
+	}
+	var writerWG sync.WaitGroup
+	for fd, w := range fdWriters {
+		data := delivery.FDs[fd]
+		writerWG.Add(1)
+		go func(w *os.File, data []byte) {
+			defer writerWG.Done()
+			_, _ = w.Write(data)
+			_ = w.Close()
+		}(w, data)
 	}
 
 	timeout := time.Duration(timeoutS) * time.Second
@@ -197,6 +288,17 @@ waitLoop:
 		}
 	}
 
+	// Ensure all fd writers have finished before returning, so locked secret
+	// buffers are not still referenced by a writer when the caller zeroes them.
+	// A writer could still be blocked if a surviving descendant inherited the
+	// read end; an immediate deadline releases it without leaking the buffer.
+	if len(fdWriters) > 0 {
+		for _, w := range fdWriters {
+			_ = w.SetWriteDeadline(time.Now())
+		}
+	}
+	writerWG.Wait()
+
 	exit := 0
 	if waitErr != nil {
 		var exitErr *exec.ExitError
@@ -208,6 +310,18 @@ waitLoop:
 	}
 	if timedOut || canceled {
 		exit = 124
+	}
+
+	if discardOutput {
+		// Secret-bearing step: keep no output-derived data at all.
+		out.wipe()
+		errOut.wipe()
+		return stepOutcome{
+			exit:     exit,
+			ms:       time.Since(started).Milliseconds(),
+			timedOut: timedOut,
+			started:  true,
+		}
 	}
 
 	return stepOutcome{
@@ -222,6 +336,27 @@ waitLoop:
 		stdoutTruncated: out.truncated(),
 		stderrTruncated: errOut.truncated(),
 		timedOut:        timedOut,
+		started:         true,
+	}
+}
+
+func closeExtraFiles(files []*os.File, writers map[int]*os.File, extra []*os.File) {
+	seen := make(map[*os.File]bool)
+	closeOne := func(f *os.File) {
+		if f == nil || seen[f] {
+			return
+		}
+		seen[f] = true
+		_ = f.Close()
+	}
+	for _, f := range files {
+		closeOne(f)
+	}
+	for _, w := range writers {
+		closeOne(w)
+	}
+	for _, f := range extra {
+		closeOne(f)
 	}
 }
 

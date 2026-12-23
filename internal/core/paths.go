@@ -60,6 +60,8 @@ type Paths struct {
 	Tokens      string
 	Denials     string
 	AgentTokens string
+	Secrets     string
+	Vault       string
 	Journal     string
 	Passkey     string
 	TouchKey    string
@@ -90,6 +92,8 @@ func DirsFor(root string) Paths {
 		Tokens:              filepath.Join(root, "tokens"),
 		Denials:             filepath.Join(root, "denials"),
 		AgentTokens:         filepath.Join(root, "agent-tokens"),
+		Secrets:             filepath.Join(root, "secrets"),
+		Vault:               filepath.Join(root, "vault.json"),
 		Journal:             filepath.Join(root, "journal.jsonl"),
 		Passkey:             filepath.Join(root, "passkey.json"),
 		TouchKey:            filepath.Join(root, "touch.pub"),
@@ -120,6 +124,7 @@ func Mkdirs(p Paths) error {
 		p.Tokens,
 		p.AgentTokens,
 		p.Denials,
+		p.Secrets,
 	} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err

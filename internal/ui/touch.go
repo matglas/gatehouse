@@ -52,15 +52,17 @@ type touchPayload struct {
 
 // touchCeremony is one pending local Touch ID confirmation.
 type touchCeremony struct {
-	Token         string
-	RequestID     string
-	Verb          string
-	Note          string
-	FromStep      int
-	RunbookSha    string
-	InvocationSha string
-	Payload       string
-	ExpiresAt     time.Time
+	Token          string
+	RequestID      string
+	Verb           string
+	Note           string
+	FromStep       int
+	RunbookSha     string
+	InvocationSha  string
+	Payload        string
+	ExpiresAt      time.Time
+	InputValues    map[string]string
+	SecretBindings map[string]string
 }
 
 type touchStep struct {
@@ -175,7 +177,7 @@ func (s *Server) touchRateLimited(ip string) bool {
 	return false
 }
 
-func (s *Server) createTouchCeremony(req core.Request, verb, note string, fromStep int) (*touchCeremony, bool) {
+func (s *Server) createTouchCeremony(req core.Request, verb, note string, fromStep int, plan confirmPlan) (*touchCeremony, bool) {
 	record := s.store.Request(req.ID)
 	if record == nil {
 		return nil, false
@@ -184,8 +186,11 @@ func (s *Server) createTouchCeremony(req core.Request, verb, note string, fromSt
 	if !ok || fromStep < 0 || fromStep >= len(frozen.Steps) {
 		return nil, false
 	}
-	narrowed := verb != "full"
-	invocation := core.InvocationHash(req.ID, frozen.Steps[fromStep:], frozen.Mode, frozen.Profile, narrowed)
+	invocation := plan.InvocationSha
+	if invocation == "" {
+		narrowed := verb != "full"
+		invocation = frozen.InvocationHashFor(req.ID, fromStep, narrowed)
+	}
 	now := time.Now()
 	expiresAt := now.Add(touchTTL)
 	token := core.Nonce()
@@ -204,15 +209,17 @@ func (s *Server) createTouchCeremony(req core.Request, verb, note string, fromSt
 		return nil, false
 	}
 	cer := &touchCeremony{
-		Token:         token,
-		RequestID:     req.ID,
-		Verb:          verb,
-		Note:          note,
-		FromStep:      fromStep,
-		RunbookSha:    record.RunbookSha,
-		InvocationSha: invocation,
-		Payload:       string(raw),
-		ExpiresAt:     expiresAt,
+		Token:          token,
+		RequestID:      req.ID,
+		Verb:           verb,
+		Note:           note,
+		FromStep:       fromStep,
+		RunbookSha:     record.RunbookSha,
+		InvocationSha:  invocation,
+		Payload:        string(raw),
+		ExpiresAt:      expiresAt,
+		InputValues:    plan.Inputs.InputValues,
+		SecretBindings: plan.Inputs.SecretBindings,
 	}
 	s.touchMu.Lock()
 	s.cleanupTouchesLocked()
@@ -271,10 +278,6 @@ func (s *Server) touchBindingValid(cer *touchCeremony) bool {
 	if record == nil || record.RunbookSha != cer.RunbookSha {
 		return false
 	}
-	frozen, ok := s.store.Frozen(*record)
-	if !ok || cer.FromStep < 0 || cer.FromStep >= len(frozen.Steps) {
-		return false
-	}
 	fromStep := cer.FromStep
 	if cer.Verb == "resume" {
 		status := s.store.Status(cer.RequestID)
@@ -291,8 +294,8 @@ func (s *Server) touchBindingValid(cer *touchCeremony) bool {
 		}
 	}
 	narrowed := cer.Verb != "full"
-	invocation := core.InvocationHash(cer.RequestID, frozen.Steps[fromStep:], frozen.Mode, frozen.Profile, narrowed)
-	return invocation == cer.InvocationSha
+	_, invocation, err := s.store.PreviewApprovalInputs(cer.RequestID, cer.InputValues, cer.SecretBindings, fromStep, narrowed)
+	return err == nil && invocation == cer.InvocationSha
 }
 
 func touchLoopbackAllowed(r *http.Request) bool {
@@ -327,9 +330,9 @@ func (s *Server) handleTouchContext(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "no such request")
 		return
 	}
-	frozen, ok := s.store.Frozen(*record)
-	if !ok {
-		writeJSONError(w, http.StatusConflict, "the frozen runbook is missing")
+	frozen, err := s.store.PreviewFrozen(cer.RequestID, cer.InputValues, cer.SecretBindings)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, "the frozen runbook is missing or the inputs changed")
 		return
 	}
 	steps := make([]touchStep, 0, len(frozen.Steps)-cer.FromStep)
@@ -410,12 +413,15 @@ func (s *Server) handleTouchProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := s.store.Decide(cer.RequestID, core.DecideInput{
-		Verb:          cer.Verb,
-		Note:          cer.Note,
-		Actor:         s.cfg.User,
-		Ceremony:      core.CeremonyTouchID,
-		ProofVerified: true,
-		Remote:        false,
+		Verb:                  cer.Verb,
+		Note:                  cer.Note,
+		Actor:                 s.cfg.User,
+		Ceremony:              core.CeremonyTouchID,
+		ProofVerified:         true,
+		Remote:                false,
+		InputValues:           cer.InputValues,
+		SecretBindings:        cer.SecretBindings,
+		ExpectedInvocationSha: cer.InvocationSha,
 	})
 	if !res.OK {
 		writeJSONError(w, res.Status, res.Message)
@@ -475,12 +481,15 @@ func (s *Server) handlePassphraseProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := s.store.Decide(cer.RequestID, core.DecideInput{
-		Verb:          cer.Verb,
-		Note:          cer.Note,
-		Actor:         s.cfg.User,
-		Ceremony:      core.CeremonyPassphrase,
-		ProofVerified: true,
-		Remote:        false,
+		Verb:                  cer.Verb,
+		Note:                  cer.Note,
+		Actor:                 s.cfg.User,
+		Ceremony:              core.CeremonyPassphrase,
+		ProofVerified:         true,
+		Remote:                false,
+		InputValues:           cer.InputValues,
+		SecretBindings:        cer.SecretBindings,
+		ExpectedInvocationSha: cer.InvocationSha,
 	})
 	if !res.OK {
 		writeJSONError(w, res.Status, res.Message)
@@ -526,13 +535,13 @@ func shellQuote(s string) string {
 // renderProofConfirm creates one single-use ceremony and renders the no-JS page
 // that offers every locally enrolled proof option. Both helper commands carry
 // the same token; whichever completes first consumes it.
-func (s *Server) renderProofConfirm(w http.ResponseWriter, r *http.Request, req core.Request, verb, note, back string, hasTouch, hasPassphrase bool) {
+func (s *Server) renderProofConfirm(w http.ResponseWriter, r *http.Request, req core.Request, verb, note, back string, hasTouch, hasPassphrase bool, plan confirmPlan) {
 	fromStep, ok := s.confirmFromStep(req, verb)
 	if !ok {
 		redirect(w, "/r/"+req.ID, "refused: nothing to resume")
 		return
 	}
-	cer, ok := s.createTouchCeremony(req, verb, note, fromStep)
+	cer, ok := s.createTouchCeremony(req, verb, note, fromStep, plan)
 	if !ok {
 		redirect(w, "/r/"+req.ID, "refused: the runbook changed or has no remaining steps")
 		return

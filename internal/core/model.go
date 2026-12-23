@@ -129,7 +129,18 @@ type StepSpec struct {
 	RetrieveOutput bool     `json:"retrieve_output,omitempty"`
 	Expect         Expect   `json:"expect"`
 	Inputs         []string `json:"inputs"`
+	// ArgRefs/EnvRefs are typed bindings to declared non-password inputs. The
+	// argv/env slots hold review placeholders until materialized with human
+	// values; password inputs are never bound here.
+	ArgRefs []InputRef        `json:"argRefs,omitempty"`
+	EnvRefs map[string]string `json:"envRefs,omitempty"`
+	// SecretBindings declare where a bound password input is delivered. Only
+	// the input name and channel are stored; the value lives in the vault.
+	SecretBindings []SecretBinding `json:"secretBindings,omitempty"`
 }
+
+// SecretBearing reports whether this step receives any password input.
+func (s StepSpec) SecretBearing() bool { return len(s.SecretBindings) > 0 }
 
 // PreconditionFile records the approved sha of a declared input.
 type PreconditionFile struct {
@@ -237,6 +248,10 @@ type StepView struct {
 	RetrieveEligible  bool            `json:"retrieveEligible,omitempty"`
 	RetrievedBy       string          `json:"retrievedBy,omitempty"`
 	RetrievedAt       int64           `json:"retrievedAt,omitempty"`
+	// SecretBearing marks a step that receives a password input. Its output is
+	// never persisted or eligible for agent retrieval.
+	SecretBearing  bool            `json:"secretBearing,omitempty"`
+	SecretBindings []SecretBinding `json:"secretBindings,omitempty"`
 }
 
 // ScriptView is the request page's rendering of a declared shell body. It is
@@ -314,6 +329,14 @@ type Request struct {
 	TTLMinutes    int           `json:"ttlMinutes"`
 	Risk          Risk          `json:"risk"`
 	Parent        string        `json:"parent,omitempty"`
+
+	// Typed inputs for review and human editing. Values are non-secret typed
+	// inputs; password input values never appear here, only metadata and the
+	// currently selected entry ids.
+	Inputs         []InputSpec       `json:"inputs,omitempty"`
+	InputValues    map[string]string `json:"inputValues,omitempty"`
+	SecretBindings map[string]string `json:"secretBindings,omitempty"`
+	InputRevision  int               `json:"inputRevision,omitempty"`
 }
 
 /* ── on-disk records ───────────────────────────────────── */
@@ -348,6 +371,14 @@ type RequestRecord struct {
 	TTLMinutes    int           `json:"ttlMinutes"`
 	Thread        []Message     `json:"thread"`
 	Parent        string        `json:"parent,omitempty"`
+
+	// Declared typed inputs, materialized human values for non-password inputs,
+	// and password-input -> pending secret entry bindings. No password value
+	// is ever stored here.
+	Inputs         []InputSpec       `json:"inputs,omitempty"`
+	InputValues    map[string]string `json:"inputValues,omitempty"`
+	SecretBindings map[string]string `json:"secretBindings,omitempty"`
+	InputRevision  int               `json:"inputRevision,omitempty"`
 }
 
 // Retrieval records the human's approval to share one step's output with the
@@ -401,7 +432,13 @@ type DecisionRecord struct {
 	ProofVerified bool                 `json:"proofVerified,omitempty"`
 	Narrowed      bool                 `json:"narrowed"`
 	Snapshot      PreconditionSnapshot `json:"snapshot"`
-	ConsumedAt    *int64               `json:"consumedAt,omitempty"`
+	// InputRevision/InputValues/SecretBindings are the exact typed input
+	// revision and password -> reserved entry bindings this approval binds.
+	// No password value or plaintext-derived identifier is stored.
+	InputRevision  int               `json:"inputRevision,omitempty"`
+	InputValues    map[string]string `json:"inputValues,omitempty"`
+	SecretBindings map[string]string `json:"secretBindings,omitempty"`
+	ConsumedAt     *int64            `json:"consumedAt,omitempty"`
 	// JournalSeq/JournalHash anchor this approval to the journal head at the
 	// moment it was written. The decision's own journal entry follows at
 	// JournalSeq+1 with prev == JournalHash.
@@ -411,9 +448,16 @@ type DecisionRecord struct {
 
 // FrozenRunbook is the re-parsed, verified runbook for a request.
 type FrozenRunbook struct {
-	Steps   []StepSpec
-	Mode    ExecMode
-	Profile string
+	Steps          []StepSpec
+	Mode           ExecMode
+	Profile        string
+	Inputs         []InputSpec
+	InputValues    map[string]string
+	SecretBindings map[string]string
+	InputRevision  int
+	// Unresolved lists declared non-password inputs without a value yet; a
+	// decision cannot be approved while it is non-empty.
+	Unresolved []string
 }
 
 /* ── agent-visible views ───────────────────────────────── */
@@ -431,18 +475,29 @@ type PublicStep struct {
 	// and has not: the step finished and is either failed or asked for it.
 	RetrieveEligible bool   `json:"retrieveEligible,omitempty"`
 	Tail             string `json:"tail,omitempty"`
+	SecretBearing    bool   `json:"secretBearing,omitempty"`
+}
+
+// PublicInput tells an agent whether a declared input is ready, missing,
+// reserved, or unavailable. It never carries a value or a secret entry id.
+type PublicInput struct {
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Label  string `json:"label"`
+	Status string `json:"status"`
 }
 
 // PublicStatus is the token-scoped status returned to an agent.
 type PublicStatus struct {
-	ID         string       `json:"id"`
-	State      State        `json:"state"`
-	Updated    int64        `json:"updated"`
-	Note       string       `json:"note,omitempty"`
-	PausedFrom *int         `json:"pausedFrom,omitempty"`
-	Error      string       `json:"error,omitempty"`
-	Drift      string       `json:"drift,omitempty"`
-	Steps      []PublicStep `json:"steps"`
+	ID         string        `json:"id"`
+	State      State         `json:"state"`
+	Updated    int64         `json:"updated"`
+	Note       string        `json:"note,omitempty"`
+	PausedFrom *int          `json:"pausedFrom,omitempty"`
+	Error      string        `json:"error,omitempty"`
+	Drift      string        `json:"drift,omitempty"`
+	Steps      []PublicStep  `json:"steps"`
+	Inputs     []PublicInput `json:"inputs,omitempty"`
 }
 
 /* ── helpers ───────────────────────────────────────────── */

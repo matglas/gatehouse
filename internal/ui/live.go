@@ -81,7 +81,7 @@ func (s *Server) handleRequestLive(w http.ResponseWriter, r *http.Request, id st
 		writeJSONError(w, http.StatusNotFound, "no such request")
 		return
 	}
-	view := s.store.View(*record)
+	view := s.redactSecretOutput(r, s.store.View(*record))
 	snap := liveRequestSnapshot{State: view.State, Updated: view.Updated}
 	snap.Steps = make([]liveStepSnapshot, len(view.Steps))
 	for i, st := range view.Steps {
