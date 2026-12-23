@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/matglas/gatehouse/internal/vault"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,12 @@ import (
 type Store struct {
 	p       Paths
 	profile string
+	vault   *vault.Store
+
+	// liveMu guards memory-only transient live tails for secret-bearing steps.
+	// They are never persisted, journaled, or exposed to the agent.
+	liveMu sync.Mutex
+	live   map[string]string
 	// mu guards state reads and short read-modify-write sections. writeMu
 	// serializes mutating operations across the moments when a writer releases
 	// mu for journal I/O so UI reads can proceed.
@@ -55,7 +62,7 @@ type viewsCacheEntry struct {
 
 // New creates a Store rooted at root using the given default nono profile.
 func New(root, profile string) (*Store, error) {
-	s := &Store{p: DirsFor(root), profile: profile}
+	s := &Store{p: DirsFor(root), profile: profile, vault: vault.New(root), live: make(map[string]string)}
 	if err := Mkdirs(s.p); err != nil {
 		return nil, err
 	}
@@ -182,13 +189,35 @@ func (s *Store) SaveRequest(r RequestRecord) error {
 	return writeJSONAtomic(filepath.Join(s.p.Requests, r.ID+".json"), r)
 }
 
-// SaveStatus atomically writes a status record.
+// SaveStatus atomically writes a status record. A terminal state destroys any
+// entries reserved to the request as a defense-in-depth backstop for every
+// terminal path; an incomplete destruction is reported in the status error.
 func (s *Store) SaveStatus(st StatusRecord) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return writeJSONAtomic(filepath.Join(s.p.Status, st.ID+".json"), st)
+	var destroyErr error
+	if Terminal(st.State) {
+		if err := s.destroyRequestSecretsLocked(st.ID, string(st.State)); err != nil {
+			destroyErr = err
+			st.Error = appendErrorText(st.Error, "secret destruction incomplete: "+err.Error())
+		}
+	}
+	if err := writeJSONAtomic(filepath.Join(s.p.Status, st.ID+".json"), st); err != nil {
+		return err
+	}
+	if destroyErr != nil {
+		return fmt.Errorf("secret destruction incomplete: %w", destroyErr)
+	}
+	return nil
+}
+
+func appendErrorText(existing, extra string) string {
+	if existing == "" {
+		return extra
+	}
+	return existing + "; " + extra
 }
 
 // RequestInput is the input to Create.
@@ -274,29 +303,38 @@ func (s *Store) Create(in RequestInput) (CreateResult, error) {
 		}
 	}
 
+	defaultValues := make(map[string]string)
+	for _, spec := range norm.InputSpecs {
+		if spec.Type != InputPassword && spec.Default != nil {
+			defaultValues[spec.Name] = *spec.Default
+		}
+	}
 	record := RequestRecord{
-		ID:            id,
-		Created:       nowMs(),
-		Source:        source,
-		Trigger:       trigger,
-		Requester:     in.Provenance,
-		Summary:       norm.Summary,
-		Rationale:     norm.Rationale,
-		Mode:          norm.Mode,
-		ModeReason:    in.ModeReason,
-		Profile:       norm.Profile,
-		RunbookSha:    runbookSha,
-		Steps:         norm.Steps,
-		Preconditions: preconditions,
-		TTLMinutes:    norm.TTLMinutes,
-		Thread:        []Message{},
-		Parent:        in.Parent,
+		ID:             id,
+		Created:        nowMs(),
+		Source:         source,
+		Trigger:        trigger,
+		Requester:      in.Provenance,
+		Summary:        norm.Summary,
+		Rationale:      norm.Rationale,
+		Mode:           norm.Mode,
+		ModeReason:     in.ModeReason,
+		Profile:        norm.Profile,
+		RunbookSha:     runbookSha,
+		Steps:          norm.Steps,
+		Preconditions:  preconditions,
+		TTLMinutes:     norm.TTLMinutes,
+		Thread:         []Message{},
+		Parent:         in.Parent,
+		Inputs:         norm.InputSpecs,
+		InputValues:    defaultValues,
+		SecretBindings: map[string]string{},
 	}
 	if err := writeJSONAtomic(filepath.Join(s.p.Requests, id+".json"), record); err != nil {
 		return CreateResult{}, err
 	}
 
-	invocationSha := InvocationHash(id, record.Steps, record.Mode, record.Profile, true)
+	invocationSha := ApprovalInvocationHash(id, record.Steps, record.Mode, record.Profile, true, record.InputRevision, record.InputValues, record.SecretBindings)
 	status := StatusRecord{
 		ID:            id,
 		State:         StateNeedsYou,
@@ -329,18 +367,27 @@ func (s *Store) Create(in RequestInput) (CreateResult, error) {
 
 	if in.Parent != "" {
 		if parent := s.requestLocked(in.Parent); parent != nil {
+			supersedeErr := ""
 			if ps := s.statusLocked(parent.ID); ps != nil {
 				ps.State = StateSuperseded
 				ps.Updated = nowMs()
+				if err := s.destroyRequestSecretsLocked(parent.ID, "superseded"); err != nil {
+					ps.Error = appendErrorText(ps.Error, "secret destruction incomplete: "+err.Error())
+					supersedeErr = err.Error()
+				}
 				if err := writeJSONAtomic(filepath.Join(s.p.Status, ps.ID+".json"), ps); err != nil {
 					return CreateResult{}, err
 				}
+			}
+			payload := map[string]any{"by": id}
+			if supersedeErr != "" {
+				payload["secret_destruction_error"] = supersedeErr
 			}
 			_, _ = s.appendJournalWhileLocked(JournalEntry{
 				Type:    "request.superseded",
 				Actor:   "gatehouse",
 				Subject: parent.ID,
-				Payload: map[string]any{"by": id},
+				Payload: payload,
 			})
 		}
 	}
@@ -494,7 +541,24 @@ func (s *Store) frozenLocked(record RequestRecord) (*FrozenRunbook, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return &FrozenRunbook{Steps: norm.Steps, Mode: norm.Mode, Profile: norm.Profile}, true
+	values, missing, err := ValidateInputValues(norm.InputSpecs, record.InputValues)
+	if err != nil {
+		return nil, false
+	}
+	bindings := copyNonEmpty(record.SecretBindings)
+	if err := ValidatePartialSecretBindings(norm.InputSpecs, bindings); err != nil {
+		return nil, false
+	}
+	return &FrozenRunbook{
+		Steps:          MaterializeSteps(norm.Steps, values),
+		Mode:           norm.Mode,
+		Profile:        norm.Profile,
+		Inputs:         norm.InputSpecs,
+		InputValues:    values,
+		SecretBindings: bindings,
+		InputRevision:  record.InputRevision,
+		Unresolved:     missing,
+	}, true
 }
 
 // DecideInput is a human decision.
@@ -516,6 +580,17 @@ type DecideInput struct {
 	Remote            bool
 	AllowLocalConfirm bool
 	ProofVerified     bool
+	// InputValues and SecretBindings optionally revise the typed inputs as part
+	// of this decision. Nil preserves the current revision. Any actual change
+	// creates a new revision and invalidates any earlier pending decision. The
+	// revision is validated up front but only applied after every required
+	// human proof and authorization check has passed.
+	InputValues    map[string]string
+	SecretBindings map[string]string
+	// ExpectedInvocationSha, when set, requires the final approved invocation
+	// hash (after any applied inputs) to match the hash a human proof ceremony
+	// was bound to. A mismatch rejects the approval without reserving secrets.
+	ExpectedInvocationSha string
 }
 
 // DecideResult reports whether a decision was accepted and how to respond.
@@ -551,17 +626,22 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 			State:   status.State,
 		}
 	}
-	steps := frozen.Steps
-	mode := frozen.Mode
-	profile := frozen.Profile
-
-	if blockedDecisionState(status.State) {
-		return DecideResult{Status: 409, Message: fmt.Sprintf("request is %s", status.State), State: status.State}
-	}
 
 	verb := in.Verb
 	note := strings.TrimSpace(in.Note)
 	now := nowMs()
+
+	executionApproval := verb == "approve-scoped" || verb == "full" || verb == "resume"
+	if !executionApproval && (in.InputValues != nil || in.SecretBindings != nil) {
+		return DecideResult{Status: 400, Message: "inputs can only be revised as part of an execution approval", State: status.State}
+	}
+	revisingInputs := executionApproval && (in.InputValues != nil || in.SecretBindings != nil)
+	// An approved request can be re-approved in one step when the submitted
+	// inputs actually revise the frozen revision (which invalidates the old
+	// approval). Any other blocked state stays blocked before proof/inputs.
+	if blockedDecisionState(status.State) && !(status.State == StateApproved && revisingInputs) {
+		return DecideResult{Status: 409, Message: fmt.Sprintf("request is %s", status.State), State: status.State}
+	}
 
 	skipAll := func() {
 		for i := range status.Steps {
@@ -591,6 +671,11 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 		status.Updated = now
 		status.Decision = &Decision{Verb: verb, By: in.Actor, At: now, Note: note, Expires: now, Hash: "", Ceremony: in.Ceremony}
 		skipAll()
+		denyMsg := "denied"
+		if err := s.destroyRequestSecretsLocked(id, "denied"); err != nil {
+			status.Error = appendErrorText(status.Error, "secret destruction incomplete: "+err.Error())
+			denyMsg = "denied · secret destruction incomplete: " + err.Error()
+		}
 		_ = writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status)
 		if note != "" {
 			record.Thread = append(record.Thread, Message{Who: "you", At: now, Text: note})
@@ -600,19 +685,24 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 			Type: "decision.deny", Actor: "human:" + in.Actor, Subject: id, Mode: record.Mode,
 			Payload: map[string]any{"note": noteOrNil(note)},
 		})
-		return DecideResult{OK: true, Status: 303, Message: "denied", State: status.State}
+		return DecideResult{OK: true, Status: 303, Message: denyMsg, State: status.State}
 
 	case "info":
 		status.State = StateSucceeded
 		status.Updated = now
 		status.Decision = &Decision{Verb: "info-only", By: in.Actor, At: now, Note: note, Expires: now, Hash: "", Ceremony: in.Ceremony}
 		skipAll()
+		infoMsg := "closed · nothing executed"
+		if err := s.destroyRequestSecretsLocked(id, "info-only"); err != nil {
+			status.Error = appendErrorText(status.Error, "secret destruction incomplete: "+err.Error())
+			infoMsg = "closed · nothing executed · secret destruction incomplete: " + err.Error()
+		}
 		_ = writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status)
 		_, _ = s.appendJournalWhileLocked(JournalEntry{
 			Type: "decision.info-only", Actor: "human:" + in.Actor, Subject: id, Mode: record.Mode,
 			Payload: map[string]any{"note": noteOrNil(note)},
 		})
-		return DecideResult{OK: true, Status: 303, Message: "closed · nothing executed", State: status.State}
+		return DecideResult{OK: true, Status: 303, Message: infoMsg, State: status.State}
 
 	case "profile":
 		draft := map[string]any{
@@ -630,17 +720,65 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 		status.Updated = now
 		status.Decision = &Decision{Verb: "draft-profile", By: in.Actor, At: now, Note: note, Expires: now, Hash: "", Ceremony: in.Ceremony}
 		skipAll()
+		profileMsg := "profile draft written · promote it with nono profile promote"
+		if err := s.destroyRequestSecretsLocked(id, "draft-profile"); err != nil {
+			status.Error = appendErrorText(status.Error, "secret destruction incomplete: "+err.Error())
+			profileMsg = "profile draft written · promote it with nono profile promote · secret destruction incomplete: " + err.Error()
+		}
 		_ = writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status)
 		_, _ = s.appendJournalWhileLocked(JournalEntry{
 			Type: "decision.draft-profile", Actor: "human:" + in.Actor, Subject: id, Mode: record.Mode,
 			Payload: map[string]any{"draft": draftPath, "note": noteOrNil(note)},
 		})
-		return DecideResult{OK: true, Status: 303, Message: "profile draft written · promote it with nono profile promote", State: status.State}
+		return DecideResult{OK: true, Status: 303, Message: profileMsg, State: status.State}
 	}
 
-	executionApproval := verb == "approve-scoped" || verb == "full" || verb == "resume"
 	if !executionApproval {
 		return DecideResult{Status: 400, Message: "unknown verb " + verb, State: status.State}
+	}
+
+	// Validate any proposed input revision without applying it. The effective
+	// frozen plan below is what the human proof must authorize; side effects
+	// wait until every proof and authorization check has passed.
+	effective := frozen
+	pendingInputChange := in.InputValues != nil || in.SecretBindings != nil
+	if pendingInputChange {
+		draft, norm, missing, err := s.prepareInputsLocked(record, in.InputValues, in.SecretBindings)
+		if err != nil {
+			if IsInvalid(err) {
+				return DecideResult{Status: 400, Message: err.Error(), State: status.State}
+			}
+			return DecideResult{Status: 409, Message: err.Error(), State: status.State}
+		}
+		if len(missing) > 0 {
+			return DecideResult{Status: 409, Message: fmt.Sprintf("input %q needs a value before approval", missing[0]), State: status.State}
+		}
+		if err := ValidateSecretBindings(norm.InputSpecs, draft.SecretBindings); err != nil {
+			return DecideResult{Status: 409, Message: err.Error(), State: status.State}
+		}
+		if status.State == StateApproved && !draft.Changed {
+			return DecideResult{Status: 409, Message: "request is approved", State: status.State}
+		}
+		effective = &FrozenRunbook{
+			Steps:          MaterializeSteps(norm.Steps, draft.InputValues),
+			Mode:           norm.Mode,
+			Profile:        norm.Profile,
+			Inputs:         norm.InputSpecs,
+			InputValues:    draft.InputValues,
+			SecretBindings: draft.SecretBindings,
+			InputRevision:  draft.InputRevision,
+		}
+	}
+
+	steps := effective.Steps
+	mode := effective.Mode
+	profile := effective.Profile
+
+	if len(effective.Unresolved) > 0 {
+		return DecideResult{Status: 409, Message: fmt.Sprintf("input %q needs a value before approval", effective.Unresolved[0]), State: status.State}
+	}
+	if err := ValidateSecretBindings(effective.Inputs, effective.SecretBindings); err != nil {
+		return DecideResult{Status: 409, Message: err.Error(), State: status.State}
 	}
 
 	fromStep := 0
@@ -690,29 +828,81 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 	}
 
 	narrowed := verb != "full"
+	// Verify the proof is bound to the prospective revision before applying
+	// any input side effect. The post-apply hash check below is a second guard.
+	if in.ExpectedInvocationSha != "" && effective.InvocationHashFor(id, fromStep, narrowed) != in.ExpectedInvocationSha {
+		return DecideResult{Status: 409, Message: "the request changed after confirmation began", State: status.State}
+	}
+
+	// All authorization and proof checks passed. Apply the validated input
+	// revision now; a failed deselection/destruction commits nothing and is
+	// returned without reserving any secret.
+	if pendingInputChange {
+		if _, _, _, err := s.applyInputsLocked(record, status, in.InputValues, in.SecretBindings, in.Actor); err != nil {
+			if IsInvalid(err) {
+				return DecideResult{Status: 400, Message: err.Error(), State: status.State}
+			}
+			return DecideResult{Status: 409, Message: err.Error(), State: status.State}
+		}
+		refrozen, ok := s.frozenLocked(*record)
+		if !ok {
+			return DecideResult{Status: 409, Message: "the frozen runbook bytes are missing or do not match the request hash", State: status.State}
+		}
+		effective = refrozen
+		steps = effective.Steps
+		mode = effective.Mode
+		profile = effective.Profile
+	}
+
 	current := Snapshot(record.Requester.Cwd, stepInputs(steps), profile)
-	invSha := InvocationHash(id, steps[fromStep:], mode, profile, narrowed)
+	invSha := effective.InvocationHashFor(id, fromStep, narrowed)
+	if in.ExpectedInvocationSha != "" && invSha != in.ExpectedInvocationSha {
+		return DecideResult{Status: 409, Message: "the request changed after confirmation began", State: status.State}
+	}
 	n := Nonce()
 	ttl := record.TTLMinutes
 	if ttl < 1 {
 		ttl = 1
 	}
+
+	// Reserve every selected password entry atomically to this request before
+	// writing the approval. A failed reservation leaves every entry unchanged
+	// and no decision exists.
+	secretIDs := make([]string, 0, len(effective.SecretBindings))
+	for _, entryID := range effective.SecretBindings {
+		secretIDs = append(secretIDs, entryID)
+	}
+	sort.Strings(secretIDs)
+	if err := s.reserveSecretsLocked(secretIDs, id, now); err != nil {
+		msg := "the selected pending secret is unavailable, reserved, or expired"
+		if strings.Contains(err.Error(), "rollback failed") {
+			msg = "secret reservation failed and rollback did not complete: " + err.Error()
+		}
+		return DecideResult{Status: 409, Message: msg, State: status.State}
+	}
+	rollbackSecrets := func() error {
+		return s.destroyRequestSecretsLocked(id, "approval failed")
+	}
+
 	decision := DecisionRecord{
-		ID:            id,
-		Verb:          verb,
-		Mode:          mode,
-		RunbookSha:    record.RunbookSha,
-		InvocationSha: invSha,
-		Nonce:         n,
-		Approver:      in.Actor,
-		CreatedAt:     now,
-		ExpiresAt:     now + int64(ttl)*60000,
-		Note:          note,
-		FromStep:      fromStep,
-		Ceremony:      in.Ceremony,
-		ProofVerified: in.ProofVerified,
-		Narrowed:      narrowed,
-		Snapshot:      current,
+		ID:             id,
+		Verb:           verb,
+		Mode:           mode,
+		RunbookSha:     record.RunbookSha,
+		InvocationSha:  invSha,
+		Nonce:          n,
+		Approver:       in.Actor,
+		CreatedAt:      now,
+		ExpiresAt:      now + int64(ttl)*60000,
+		Note:           note,
+		FromStep:       fromStep,
+		Ceremony:       in.Ceremony,
+		ProofVerified:  in.ProofVerified,
+		Narrowed:       narrowed,
+		Snapshot:       current,
+		InputRevision:  record.InputRevision,
+		InputValues:    copyStringMap(effective.InputValues),
+		SecretBindings: copyStringMap(effective.SecretBindings),
 	}
 	// Journal first: the decision entry is the write-ahead record, and its prev
 	// hash is the anchor the decision file will carry. Appending before the
@@ -731,14 +921,22 @@ func (s *Store) Decide(id string, in DecideInput) DecideResult {
 			"note":              noteOrNil(note),
 			"expires_at":        isoFromMs(decision.ExpiresAt),
 			"approver":          in.Actor,
+			"input_revision":    record.InputRevision,
+			"secret_entries":    secretIDs,
 		},
 	})
 	if err != nil {
+		if rbErr := rollbackSecrets(); rbErr != nil {
+			return DecideResult{Status: 500, Message: "journal: " + err.Error() + "; secret rollback incomplete: " + rbErr.Error(), State: status.State}
+		}
 		return DecideResult{Status: 500, Message: "journal: " + err.Error(), State: status.State}
 	}
 	decision.JournalSeq = written.Seq - 1
 	decision.JournalHash = written.Prev
 	if err := writeJSONAtomic(filepath.Join(s.p.Decisions, id+"-"+n+".json"), decision); err != nil {
+		if rbErr := rollbackSecrets(); rbErr != nil {
+			return DecideResult{Status: 500, Message: err.Error() + "; secret rollback incomplete: " + rbErr.Error(), State: status.State}
+		}
 		return DecideResult{Status: 500, Message: err.Error(), State: status.State}
 	}
 
@@ -840,15 +1038,18 @@ func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
 		}
 	}
 	requested := make(map[int]bool, len(record.Steps))
+	secretBearing := make(map[int]bool, len(record.Steps))
 	for _, sp := range record.Steps {
 		requested[sp.Index] = sp.RetrieveOutput
+		secretBearing[sp.Index] = sp.SecretBearing()
 	}
 	steps := make([]PublicStep, len(status.Steps))
 	for i, st := range status.Steps {
-		approved := st.Retrieval != nil
+		approved := st.Retrieval != nil && !secretBearing[st.Index]
 		// A failed step is always eligible: its output is diagnostic. A
-		// successful step is eligible only when the runbook asked for it.
-		eligible := !approved &&
+		// successful step is eligible only when the runbook asked for it. A
+		// secret-bearing step's output is never persisted or eligible.
+		eligible := !approved && !secretBearing[st.Index] &&
 			(st.State == StepFailed || (st.State == StepOK && requested[st.Index]))
 		steps[i] = PublicStep{
 			Index:             st.Index,
@@ -857,8 +1058,10 @@ func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
 			RetrieveRequested: requested[st.Index],
 			RetrieveApproved:  approved,
 			RetrieveEligible:  eligible,
+			SecretBearing:     secretBearing[st.Index],
 		}
-		// Output crosses to the agent only after the human's approval.
+		// Output crosses to the agent only after the human's approval, and
+		// never for a secret-bearing step.
 		if approved {
 			steps[i].Tail = st.Tail
 		}
@@ -871,6 +1074,7 @@ func (s *Store) PublicStatus(id, token string) (*PublicStatus, bool) {
 		PausedFrom: status.PausedFrom,
 		Error:      status.Error,
 		Steps:      steps,
+		Inputs:     s.PublicInputs(*record),
 	}
 	if status.Drift != nil {
 		ps.Drift = status.Drift.Summary
@@ -912,6 +1116,9 @@ func (s *Store) ApproveRetrieval(id string, index int, actor string) (bool, stri
 	}
 	if result == nil || (result.State != StepOK && result.State != StepFailed) {
 		return false, "the step has no finished output yet"
+	}
+	if step.SecretBearing() {
+		return false, "this step received a secret input; its output is not retained or retrievable"
 	}
 	if result.Retrieval != nil {
 		return true, ""
@@ -961,6 +1168,13 @@ func (s *Store) AddAgentMessage(id, token, text string) bool {
 
 // Cancel moves a non-terminal request to cancelled and skips its steps.
 func (s *Store) Cancel(id, token string) bool {
+	ok, _ := s.CancelWithError(id, token)
+	return ok
+}
+
+// CancelWithError is Cancel with the secret-destruction error returned so a
+// caller can surface incomplete cleanup instead of reporting success.
+func (s *Store) CancelWithError(id, token string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
@@ -969,23 +1183,30 @@ func (s *Store) Cancel(id, token string) bool {
 	record := s.ownedLocked(id, token)
 	status := s.statusLocked(id)
 	if record == nil || status == nil {
-		return false
+		return false, nil
 	}
 	switch status.State {
-	case StateSucceeded, StateDenied, StateExpired, StateCancelled, StateFailed, StateIndeterminate:
-		return false
+	case StateSucceeded, StateDenied, StateExpired, StateCancelled, StateFailed, StateIndeterminate, StateSuperseded:
+		return false, nil
 	}
 	status.State = StateCancelled
 	status.Updated = nowMs()
 	for i := range status.Steps {
 		status.Steps[i].State = StepSkipped
 	}
+	var destroyErr error
+	payload := map[string]any{}
+	if err := s.destroyRequestSecretsLocked(id, "cancelled"); err != nil {
+		destroyErr = err
+		status.Error = appendErrorText(status.Error, "secret destruction incomplete: "+err.Error())
+		payload["secret_destruction_error"] = err.Error()
+	}
 	_ = writeJSONAtomic(filepath.Join(s.p.Status, id+".json"), status)
 	_, _ = s.appendJournalWhileLocked(JournalEntry{
 		Type: "request.cancelled", Actor: "agent:" + record.Requester.Agent, Subject: id, Mode: record.Mode,
-		Payload: map[string]any{},
+		Payload: payload,
 	})
-	return true
+	return true, destroyErr
 }
 
 /* ── executor helpers ──────────────────────────────────── */
@@ -1079,6 +1300,12 @@ func (s *Store) ExpireOverdue() error {
 			status.State = StateIndeterminate
 			status.Updated = now
 			status.Error = "approval was claimed but the executor never recorded a running step; not retried automatically"
+			if err := s.destroyRequestSecretsLocked(status.ID, "indeterminate"); err != nil {
+				status.Error = appendErrorText(status.Error, "secret destruction incomplete: "+err.Error())
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
 			if err := writeJSONAtomic(filepath.Join(s.p.Status, status.ID+".json"), status); err != nil && firstErr == nil {
 				firstErr = err
 			}
@@ -1090,6 +1317,12 @@ func (s *Store) ExpireOverdue() error {
 		}
 		status.State = StateExpired
 		status.Updated = now
+		if err := s.destroyRequestSecretsLocked(status.ID, "expired"); err != nil {
+			status.Error = appendErrorText(status.Error, "secret destruction incomplete: "+err.Error())
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
 		if err := writeJSONAtomic(filepath.Join(s.p.Status, status.ID+".json"), status); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -1106,6 +1339,14 @@ func (s *Store) ExpireOverdue() error {
 // View renders one request for the UI.
 func (s *Store) View(record RequestRecord) Request {
 	return s.viewWithStatusLocked(record, s.statusLocked(record.ID))
+}
+
+func secretChannelSummary(bindings []SecretBinding) string {
+	parts := make([]string, 0, len(bindings))
+	for _, b := range bindings {
+		parts = append(parts, b.Input+":"+b.ChannelText())
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (s *Store) viewLocked(record RequestRecord) Request {
@@ -1143,24 +1384,39 @@ func (s *Store) viewWithStatusLocked(record RequestRecord, status *StatusRecord)
 		if sp.Shell {
 			note = "shell step · flagged dangerous"
 		}
+		if sp.SecretBearing() {
+			note = "secret-bearing step · receives a one-use password over " + secretChannelSummary(sp.SecretBindings) + " · output is not saved or shared"
+		}
+		secretBearing := sp.SecretBearing()
 		var resultView *StepResultView
 		if result != nil && result.Exit != nil {
 			ms := int64(0)
 			if result.Ms != nil {
 				ms = *result.Ms
 			}
-			resultView = &StepResultView{Code: *result.Exit, Ms: ms, Tail: result.Tail}
+			tail := result.Tail
+			if secretBearing {
+				tail = ""
+			}
+			resultView = &StepResultView{Code: *result.Exit, Ms: ms, Tail: tail}
 		}
-		retrieveApproved := result != nil && result.Retrieval != nil
+		retrieveApproved := result != nil && result.Retrieval != nil && !secretBearing
 		// A failed step is always eligible: its output is diagnostic. A
-		// successful step is eligible only when the runbook asked for it.
-		retrieveEligible := !retrieveApproved && result != nil &&
+		// successful step is eligible only when the runbook asked for it. A
+		// secret-bearing step is never eligible.
+		retrieveEligible := !retrieveApproved && !secretBearing && result != nil &&
 			(result.State == StepFailed || (result.State == StepOK && sp.RetrieveOutput))
 		// A running step has no result yet, but the executor keeps its rolling
 		// tail in the status record. Expose that tail only on the human view.
+		// For a secret-bearing step the live tail lives only in memory, never
+		// in the status record.
 		live := ""
 		if result != nil && result.State == StepRunning {
-			live = result.Tail
+			if secretBearing {
+				live = s.TransientLive(record.ID, sp.Index)
+			} else {
+				live = result.Tail
+			}
 		}
 		stepView := StepView{
 			Index:             sp.Index,
@@ -1175,9 +1431,11 @@ func (s *Store) viewWithStatusLocked(record RequestRecord, status *StatusRecord)
 			Shell:             sp.Shell,
 			Live:              live,
 			Result:            resultView,
-			RetrieveRequested: sp.RetrieveOutput,
+			RetrieveRequested: sp.RetrieveOutput && !secretBearing,
 			RetrieveApproved:  retrieveApproved,
 			RetrieveEligible:  retrieveEligible,
+			SecretBearing:     secretBearing,
+			SecretBindings:    append([]SecretBinding(nil), sp.SecretBindings...),
 		}
 		if retrieveApproved {
 			stepView.RetrievedBy = result.Retrieval.ApprovedBy
@@ -1187,29 +1445,33 @@ func (s *Store) viewWithStatusLocked(record RequestRecord, status *StatusRecord)
 	}
 
 	view := Request{
-		ID:            record.ID,
-		Mode:          record.Mode,
-		ModeReason:    record.ModeReason,
-		State:         StateNeedsYou,
-		Created:       record.Created,
-		Updated:       record.Created,
-		Agent:         record.Requester.Agent,
-		Pane:          record.Requester.Pane,
-		Workspace:     record.Requester.Workspace,
-		Session:       record.Requester.Session,
-		Host:          record.Requester.Host,
-		Cwd:           record.Requester.Cwd,
-		CapSha:        record.Requester.CapSha,
-		Summary:       record.Summary,
-		Rationale:     record.Rationale,
-		Trigger:       record.Trigger,
-		Steps:         stepViews,
-		Union:         summary.Union,
-		Preconditions: record.Preconditions,
-		Thread:        record.Thread,
-		TTLMinutes:    record.TTLMinutes,
-		Risk:          summary.Risk,
-		Parent:        record.Parent,
+		ID:             record.ID,
+		Mode:           record.Mode,
+		ModeReason:     record.ModeReason,
+		State:          StateNeedsYou,
+		Created:        record.Created,
+		Updated:        record.Created,
+		Agent:          record.Requester.Agent,
+		Pane:           record.Requester.Pane,
+		Workspace:      record.Requester.Workspace,
+		Session:        record.Requester.Session,
+		Host:           record.Requester.Host,
+		Cwd:            record.Requester.Cwd,
+		CapSha:         record.Requester.CapSha,
+		Summary:        record.Summary,
+		Rationale:      record.Rationale,
+		Trigger:        record.Trigger,
+		Steps:          stepViews,
+		Union:          summary.Union,
+		Preconditions:  record.Preconditions,
+		Thread:         record.Thread,
+		TTLMinutes:     record.TTLMinutes,
+		Risk:           summary.Risk,
+		Parent:         record.Parent,
+		Inputs:         InputsForDisplay(record.Inputs),
+		InputValues:    copyStringMap(record.InputValues),
+		SecretBindings: copyNonEmpty(record.SecretBindings),
+		InputRevision:  record.InputRevision,
 	}
 	if status != nil {
 		view.State = status.State
@@ -1323,6 +1585,18 @@ func cloneRequestView(v Request) Request {
 		d := *v.Decision
 		v.Decision = &d
 	}
+	v.Inputs = InputsForDisplay(v.Inputs)
+	if v.InputValues != nil {
+		v.InputValues = copyStringMap(v.InputValues)
+	}
+	if v.SecretBindings != nil {
+		v.SecretBindings = copyStringMap(v.SecretBindings)
+	}
+	for i := range v.Steps {
+		if v.Steps[i].SecretBindings != nil {
+			v.Steps[i].SecretBindings = append([]SecretBinding(nil), v.Steps[i].SecretBindings...)
+		}
+	}
 	return v
 }
 
@@ -1417,10 +1691,23 @@ func (s *Store) AppendSyntheticRequest(record RequestRecord, status StatusRecord
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var destroyErr error
+	if Terminal(status.State) {
+		if err := s.destroyRequestSecretsLocked(status.ID, string(status.State)); err != nil {
+			destroyErr = err
+			status.Error = appendErrorText(status.Error, "secret destruction incomplete: "+err.Error())
+		}
+	}
 	if err := writeJSONAtomic(filepath.Join(s.p.Requests, record.ID+".json"), record); err != nil {
 		return err
 	}
-	return writeJSONAtomic(filepath.Join(s.p.Status, status.ID+".json"), status)
+	if err := writeJSONAtomic(filepath.Join(s.p.Status, status.ID+".json"), status); err != nil {
+		return err
+	}
+	if destroyErr != nil {
+		return fmt.Errorf("secret destruction incomplete: %w", destroyErr)
+	}
+	return nil
 }
 
 // Compare is the method form of ComparePreconditions.

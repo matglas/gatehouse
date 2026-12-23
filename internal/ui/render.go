@@ -231,6 +231,15 @@ type pageData struct {
 	PassphraseSetupCodePath string
 	PassphraseMinLength     int
 
+	// Vault / one-use secret pages and approval input rows.
+	VaultInitialized bool
+	VaultUnlocked    bool
+	VaultMinLength   int
+	VaultLocal       bool
+	SecretRows       []secretRow
+	SecretsEmpty     bool
+	InputRows        []inputRow
+
 	// Loopback-only configuration page.
 	ConfigPath            string
 	ConfigHost            string
@@ -732,8 +741,33 @@ func decorateScripts(view core.Request) core.Request {
 	return view
 }
 
+// redactSecretOutput is the single render-path gate for secret-bearing step
+// output. Without a live vault session it strips memory-only live tails and
+// any retained result tail from secret-bearing steps. Desktop detail, mobile
+// detail/reply, and the live JSON endpoint all call this helper so no route
+// can render a password-derived tail by accident.
+func (s *Server) redactSecretOutput(r *http.Request, view core.Request) core.Request {
+	if s.hasVaultSession(r) {
+		return view
+	}
+	steps := append([]core.StepView(nil), view.Steps...)
+	for i := range steps {
+		if !steps[i].SecretBearing {
+			continue
+		}
+		steps[i].Live = ""
+		if steps[i].Result != nil {
+			res := *steps[i].Result
+			res.Tail = ""
+			steps[i].Result = &res
+		}
+	}
+	view.Steps = steps
+	return view
+}
+
 func (s *Server) renderDetail(w http.ResponseWriter, req *http.Request, view core.Request, flash string) {
-	view = decorateScripts(view)
+	view = s.redactSecretOutput(req, decorateScripts(view))
 	watch := terminalState(view.State)
 	live := view.State == core.StateRunning || view.State == core.StateApproved
 	focus := focusTarget(view)
@@ -744,6 +778,7 @@ func (s *Server) renderDetail(w http.ResponseWriter, req *http.Request, view cor
 	data := s.basePage(req, view.ID, "inbox", csp)
 	data.Flash = flash
 	data.Request = view
+	data.InputRows = s.buildInputRows(view, req)
 	if live {
 		data.Live = true
 		data.LiveURL = "/r/" + view.ID + "/live"
@@ -860,7 +895,7 @@ func (s *Server) renderMobileInboxStatus(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) renderMobileDetail(w http.ResponseWriter, r *http.Request, view core.Request, framed bool, flash string) {
-	view = decorateScripts(view)
+	view = s.redactSecretOutput(r, decorateScripts(view))
 	data := s.basePage(r, view.ID, "mobile", cspMobile)
 	data.Flash = flash
 	data.Framed = framed
@@ -873,6 +908,7 @@ func (s *Server) renderMobileDetail(w http.ResponseWriter, r *http.Request, view
 }
 
 func (s *Server) renderMobileReply(w http.ResponseWriter, r *http.Request, view core.Request, framed bool, flash string) {
+	view = s.redactSecretOutput(r, view)
 	data := s.basePage(r, "Needs info", "mobile", cspMobile)
 	data.Flash = flash
 	data.Framed = framed

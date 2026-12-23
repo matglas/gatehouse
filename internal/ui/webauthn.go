@@ -97,17 +97,19 @@ func (v *realVerifier) FinishLogin(origin string, user *passkeyUser, session web
 // ceremony is one pending dangerous confirmation. Its fields are the binding:
 // a proof minted for an earlier request/verb/hash cannot authorize another.
 type ceremony struct {
-	ID            string
-	RequestID     string
-	Verb          string
-	Note          string
-	FromStep      int
-	RunbookSha    string
-	InvocationSha string
-	CreatedAt     time.Time
-	ExpiresAt     time.Time
-	Session       webauthn.SessionData
-	HasSession    bool
+	ID             string
+	RequestID      string
+	Verb           string
+	Note           string
+	FromStep       int
+	RunbookSha     string
+	InvocationSha  string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	Session        webauthn.SessionData
+	HasSession     bool
+	InputValues    map[string]string
+	SecretBindings map[string]string
 }
 
 type setupCeremony struct {
@@ -542,7 +544,7 @@ func (s *Server) confirmFromStep(req core.Request, verb string) (int, bool) {
 	return from + 1, true
 }
 
-func (s *Server) createCeremony(req core.Request, verb, note string, fromStep int) (*ceremony, bool) {
+func (s *Server) createCeremony(req core.Request, verb, note string, fromStep int, plan confirmPlan) (*ceremony, bool) {
 	record := s.store.Request(req.ID)
 	if record == nil {
 		return nil, false
@@ -551,19 +553,24 @@ func (s *Server) createCeremony(req core.Request, verb, note string, fromStep in
 	if !ok || fromStep < 0 || fromStep >= len(frozen.Steps) {
 		return nil, false
 	}
-	narrowed := verb != "full"
-	invocation := core.InvocationHash(req.ID, frozen.Steps[fromStep:], frozen.Mode, frozen.Profile, narrowed)
+	invocation := plan.InvocationSha
+	if invocation == "" {
+		narrowed := verb != "full"
+		invocation = frozen.InvocationHashFor(req.ID, fromStep, narrowed)
+	}
 	now := time.Now()
 	cer := &ceremony{
-		ID:            core.Nonce(),
-		RequestID:     req.ID,
-		Verb:          verb,
-		Note:          note,
-		FromStep:      fromStep,
-		RunbookSha:    record.RunbookSha,
-		InvocationSha: invocation,
-		CreatedAt:     now,
-		ExpiresAt:     now.Add(ceremonyTTL),
+		ID:             core.Nonce(),
+		RequestID:      req.ID,
+		Verb:           verb,
+		Note:           note,
+		FromStep:       fromStep,
+		RunbookSha:     record.RunbookSha,
+		InvocationSha:  invocation,
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(ceremonyTTL),
+		InputValues:    plan.Inputs.InputValues,
+		SecretBindings: plan.Inputs.SecretBindings,
 	}
 	s.ceremonyMu.Lock()
 	s.cleanupCeremoniesLocked()
@@ -636,10 +643,6 @@ func (s *Server) ceremonyBindingValid(cer *ceremony) bool {
 	if record == nil || record.RunbookSha != cer.RunbookSha {
 		return false
 	}
-	frozen, ok := s.store.Frozen(*record)
-	if !ok || cer.FromStep < 0 || cer.FromStep >= len(frozen.Steps) {
-		return false
-	}
 	fromStep := cer.FromStep
 	if cer.Verb == "resume" {
 		status := s.store.Status(cer.RequestID)
@@ -656,8 +659,8 @@ func (s *Server) ceremonyBindingValid(cer *ceremony) bool {
 		}
 	}
 	narrowed := cer.Verb != "full"
-	invocation := core.InvocationHash(cer.RequestID, frozen.Steps[fromStep:], frozen.Mode, frozen.Profile, narrowed)
-	return invocation == cer.InvocationSha
+	_, invocation, err := s.store.PreviewApprovalInputs(cer.RequestID, cer.InputValues, cer.SecretBindings, fromStep, narrowed)
+	return err == nil && invocation == cer.InvocationSha
 }
 
 func (s *Server) handleConfirmBegin(w http.ResponseWriter, r *http.Request, id string) {
@@ -738,12 +741,15 @@ func (s *Server) handleConfirmFinish(w http.ResponseWriter, r *http.Request, id 
 	}
 
 	res := s.store.Decide(cer.RequestID, core.DecideInput{
-		Verb:          cer.Verb,
-		Note:          cer.Note,
-		Actor:         s.cfg.User,
-		Ceremony:      core.CeremonyTouchID,
-		ProofVerified: true,
-		Remote:        !isLocalAddr(remoteIP(r)),
+		Verb:                  cer.Verb,
+		Note:                  cer.Note,
+		Actor:                 s.cfg.User,
+		Ceremony:              core.CeremonyTouchID,
+		ProofVerified:         true,
+		Remote:                !isLocalAddr(remoteIP(r)),
+		InputValues:           cer.InputValues,
+		SecretBindings:        cer.SecretBindings,
+		ExpectedInvocationSha: cer.InvocationSha,
 	})
 	if !res.OK {
 		writeJSONError(w, res.Status, res.Message)

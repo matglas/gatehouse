@@ -110,7 +110,8 @@ those grants, socket permissions, and exit codes are in
    supervisor restarts only the UI for an address change.
 
 Remote login and exposure: [docs/REMOTE-LOGIN.md](docs/REMOTE-LOGIN.md). Touch ID
-and passphrase details: [docs/LOCAL-TOUCH.md](docs/LOCAL-TOUCH.md).
+and passphrase details: [docs/LOCAL-TOUCH.md](docs/LOCAL-TOUCH.md). Typed
+runbook inputs and one-use vault secrets: [docs/SECRETS.md](docs/SECRETS.md).
 
 ### Start at login
 

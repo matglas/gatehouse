@@ -199,6 +199,15 @@ type Server struct {
 	// `gatehouse wait --output`.
 	outputWaits *outputWaits
 
+	// Human-held vault unlock sessions. A vault session is separate from a
+	// remote login session and exists only after the human enters the vault
+	// unlock secret. Secret UI operations require both the session cookie and
+	// CSRF, and agents never receive either.
+	vaultSessionMu sync.Mutex
+	vaultSessions  map[string]time.Time
+	vaultRateMu    sync.Mutex
+	vaultRate      map[string][]time.Time
+
 	// temperCache holds the last shallow journal verification, keyed to the
 	// journal and head files' identity so any change invalidates it.
 	temperMu    sync.Mutex
@@ -270,6 +279,8 @@ func New(store *core.Store, cfg Config) *Server {
 
 		passphraseSetupRate: make(map[string][]time.Time),
 		outputWaits:         newOutputWaits(),
+		vaultSessions:       make(map[string]time.Time),
+		vaultRate:           make(map[string][]time.Time),
 	}
 	s.verifier = &realVerifier{server: s}
 	return s
@@ -762,6 +773,7 @@ func (s *Server) expireLoop(st *runState) {
 			return
 		case <-ticker.C:
 			_ = s.store.ExpireOverdue()
+			_ = s.store.ExpireSecrets()
 			_, _ = core.FoldJournal(s.store.Paths().Journal, core.DefaultJournalPolicy())
 		}
 	}
@@ -891,6 +903,38 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if path == "/inbox/notify" {
 		s.handleInboxNotify(w, r)
 		return
+	}
+
+	// Human-only vault and one-use secret surfaces. Remote callers must be
+	// signed in (requireSession above); loopback callers still need the
+	// human-held vault unlock secret before any secret operation.
+	if path == "/vault" {
+		s.handleVault(w, r)
+		return
+	}
+	if path == "/vault/setup" {
+		s.handleVaultSetup(w, r)
+		return
+	}
+	if path == "/vault/unlock" {
+		s.handleVaultUnlock(w, r)
+		return
+	}
+	if path == "/vault/lock" {
+		s.handleVaultLock(w, r)
+		return
+	}
+	if path == "/secrets" {
+		s.handleSecrets(w, r)
+		return
+	}
+	if r.Method == http.MethodPost {
+		if rest, ok := strings.CutPrefix(path, "/secrets/"); ok {
+			if id, ok := strings.CutSuffix(rest, "/delete"); ok && id != "" && !strings.Contains(id, "/") {
+				s.handleSecretDelete(w, r, id)
+				return
+			}
+		}
 	}
 
 	// nono host approvals are a local-only surface: the webhook arrives on a
@@ -1131,6 +1175,15 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 	remote := !isLocalAddr(remoteIP(r))
 	execution := isExecutionVerb(verb)
 
+	var plan confirmPlan
+	if execution {
+		var ok bool
+		plan, ok = s.previewConfirmInputs(w, r, req, verb)
+		if !ok {
+			return
+		}
+	}
+
 	ceremony := core.CeremonyClick
 	if r.PostForm.Get("local_confirm") == "on" {
 		ceremony = core.CeremonyLocalConfirm
@@ -1154,6 +1207,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 		// Explicit development mode only: loopback plus the local-confirm
 		// checkbox. Production never reaches this branch. Remote is still
 		// forwarded so a misbound dev server cannot approve from the network.
+		// Inputs are applied inside Decide only after the authorization checks.
 		res := s.store.Decide(req.ID, core.DecideInput{
 			Verb:              verb,
 			Note:              note,
@@ -1161,6 +1215,8 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 			Ceremony:          ceremony,
 			Remote:            remote,
 			AllowLocalConfirm: true,
+			InputValues:       plan.Inputs.InputValues,
+			SecretBindings:    plan.Inputs.SecretBindings,
 		})
 		redirectDecide(w, dest, res)
 		return
@@ -1173,7 +1229,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 			redirect(w, dest, "refused: remote approval is disabled because no shared passphrase is enrolled")
 			return
 		}
-		s.renderRemoteProof(w, r, req, verb, note)
+		s.renderRemoteProof(w, r, req, verb, note, plan)
 		return
 	}
 
@@ -1188,7 +1244,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 	// registered. It is a passkey (possibly backed by iCloud Keychain), not the
 	// local-only Keychain key the helpers use.
 	if r.PostForm.Get("method") == "webauthn" {
-		if !s.renderWebAuthnConfirm(w, r, req, verb, note) {
+		if !s.renderWebAuthnConfirm(w, r, req, verb, note, plan) {
 			redirect(w, dest, "refused: no passkey is registered on this Mac")
 		}
 		return
@@ -1199,17 +1255,17 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request, id string
 	}
 	passphraseEnrolled := s.passphraseEnrolled()
 	if touchEnrolled || passphraseEnrolled {
-		s.renderProofConfirm(w, r, req, verb, note, back, touchEnrolled, passphraseEnrolled)
+		s.renderProofConfirm(w, r, req, verb, note, back, touchEnrolled, passphraseEnrolled, plan)
 		return
 	}
-	if !s.renderWebAuthnConfirm(w, r, req, verb, note) {
+	if !s.renderWebAuthnConfirm(w, r, req, verb, note, plan) {
 		s.renderSetupRequired(w, r, req, s.localhostOrigin()+"/setup/passkey?next=/r/"+req.ID)
 	}
 }
 
 // renderWebAuthnConfirm starts a WebAuthn confirmation ceremony and renders the
 // JavaScript confirm page. It returns false when no passkey is registered.
-func (s *Server) renderWebAuthnConfirm(w http.ResponseWriter, r *http.Request, req core.Request, verb, note string) bool {
+func (s *Server) renderWebAuthnConfirm(w http.ResponseWriter, r *http.Request, req core.Request, verb, note string, plan confirmPlan) bool {
 	if _, ok := s.loadPasskey(); !ok {
 		return false
 	}
@@ -1218,7 +1274,7 @@ func (s *Server) renderWebAuthnConfirm(w http.ResponseWriter, r *http.Request, r
 		redirect(w, "/r/"+req.ID, "refused: nothing to resume")
 		return true
 	}
-	cer, ok := s.createCeremony(req, verb, note, fromStep)
+	cer, ok := s.createCeremony(req, verb, note, fromStep, plan)
 	if !ok {
 		redirect(w, "/r/"+req.ID, "refused: the runbook changed or has no remaining steps")
 		return true

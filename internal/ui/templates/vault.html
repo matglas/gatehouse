@@ -1,0 +1,58 @@
+{{define "vault.html"}}{{template "head" .}}{{template "topbar" .}}
+<div class="crumbs"><a href="/">Inbox</a><span>/</span><span>vault</span></div>
+
+<section class="page-head">
+  <div>
+    <h1>One-use secret vault</h1>
+    <p class="sub">Pending secrets are encrypted at rest and destroyed when used, expired, or deleted. The vault must be unlocked with its human-held secret.</p>
+  </div>
+</section>
+
+<div class="card decision">
+  {{if not .VaultInitialized}}
+  <h3>Initialize the vault</h3>
+  <p class="lead">Set a vault unlock secret. It is never stored or shown; it unwraps the vault key in memory only. This page is loopback only.</p>
+  {{if .VaultLocal}}
+  <form method="post" action="/vault/setup">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="field"><span>Vault unlock secret</span>
+      <input type="password" name="passphrase" autocomplete="new-password" minlength="{{.VaultMinLength}}" required>
+    </label>
+    <label class="field"><span>Confirm vault unlock secret</span>
+      <input type="password" name="confirm" autocomplete="new-password" minlength="{{.VaultMinLength}}" required>
+    </label>
+    <p class="fine">At least {{.VaultMinLength}} characters. Lose it and the vault cannot be unlocked; you can initialize a fresh vault in a new state directory.</p>
+    <div class="form-actions"><button class="btn primary" type="submit">Initialize vault</button></div>
+  </form>
+  {{else}}
+  <p class="fine">Open <span class="mono">/vault</span> on this Mac (localhost) to initialize the vault.</p>
+  {{end}}
+
+  {{else if .VaultUnlocked}}
+  <h3>Vault unlocked</h3>
+  <p class="lead">The master key is in locked memory for this process. Secret creation, deletion, and approval selection are available to this human session.</p>
+  <form method="post" action="/vault/lock">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="form-actions">
+      <button class="btn" type="submit">Lock vault</button>
+      <a class="btn primary" href="/secrets">Manage one-use secrets</a>
+    </div>
+  </form>
+  <p class="fine">Locking zeroes the key in memory. A serve restart always starts locked.</p>
+
+  {{else}}
+  <h3>Vault locked</h3>
+  <p class="lead">Enter the vault unlock secret to unwrap the master key. This is separate from remote login; a signed-in remote session still needs this step, and the unlock secret is never stored.</p>
+  <form method="post" action="/vault/unlock">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="field"><span>Vault unlock secret</span>
+      <input type="password" name="passphrase" autocomplete="current-password" required autofocus>
+    </label>
+    <div class="form-actions"><button class="btn primary" type="submit">Unlock vault</button></div>
+  </form>
+  <p class="fine">Wrong attempts are rate limited. A locked vault cannot decrypt any pending or reserved secret.</p>
+  {{end}}
+
+  <p class="fine"><a href="/secrets">Secrets</a> · <a href="/">Back to the inbox</a></p>
+</div>
+{{template "foot" .}}{{end}}

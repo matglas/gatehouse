@@ -111,11 +111,18 @@ func (e *Executor) loop(ctx context.Context) error {
 		}
 
 		_ = e.store.ExpireOverdue()
+		_ = e.store.ExpireSecrets()
 
 		ran := false
 		for _, decision := range e.pendingDecisions() {
 			if ctx.Err() != nil {
 				return nil
+			}
+			// Fail closed while the vault is locked: never claim a decision
+			// that needs a password, so the human can unlock and the request
+			// stays intact rather than being destroyed by a failed delivery.
+			if len(decision.SecretBindings) > 0 && e.store.VaultLocked() {
+				continue
 			}
 			if !e.store.Claim(decision) {
 				continue
@@ -170,6 +177,18 @@ type verifiedPlan struct {
 	profile string
 }
 
+func sameStringMap(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
+}
+
 // verifyInvocation re-reads the frozen runbook bytes, re-normalizes them, and
 // checks the approval's invocation hash. A non-empty string is the refusal
 // reason.
@@ -194,7 +213,26 @@ func verifyInvocation(store *core.Store, decision core.DecisionRecord, record *c
 	if decision.FromStep < 0 || decision.FromStep > len(norm.Steps) {
 		return nil, "runbook step count changed after approval"
 	}
-	remaining := norm.Steps[decision.FromStep:]
+
+	// Typed inputs and secret bindings are part of the approved revision. A
+	// change to either invalidates the decision; fail closed.
+	if decision.InputRevision != record.InputRevision ||
+		!sameStringMap(decision.InputValues, record.InputValues) ||
+		!sameStringMap(decision.SecretBindings, record.SecretBindings) {
+		return nil, "typed inputs changed after approval"
+	}
+	values, missing, err := core.ValidateInputValues(norm.InputSpecs, decision.InputValues)
+	if err != nil {
+		return nil, "typed inputs are no longer valid"
+	}
+	if len(missing) > 0 {
+		return nil, "a required typed input has no approved value"
+	}
+	if err := core.ValidateSecretBindings(norm.InputSpecs, decision.SecretBindings); err != nil {
+		return nil, "password input bindings are no longer valid"
+	}
+	materialized := core.MaterializeSteps(norm.Steps, values)
+	remaining := materialized[decision.FromStep:]
 
 	expected := 0
 	if decision.FromStep >= 0 && decision.FromStep <= len(record.Steps) {
@@ -204,7 +242,8 @@ func verifyInvocation(store *core.Store, decision core.DecisionRecord, record *c
 		return nil, "runbook step count changed after approval"
 	}
 
-	got := core.InvocationHash(record.ID, remaining, norm.Mode, norm.Profile, decision.Narrowed)
+	got := core.ApprovalInvocationHash(record.ID, remaining, norm.Mode, norm.Profile, decision.Narrowed,
+		decision.InputRevision, values, decision.SecretBindings)
 	if got != decision.InvocationSha {
 		return nil, fmt.Sprintf(
 			"rendered invocation does not match the approved hash (%s vs %s)",
@@ -214,7 +253,7 @@ func verifyInvocation(store *core.Store, decision core.DecisionRecord, record *c
 
 	return &verifiedPlan{
 		steps:   remaining,
-		total:   len(norm.Steps),
+		total:   len(materialized),
 		mode:    norm.Mode,
 		profile: norm.Profile,
 	}, ""
@@ -227,6 +266,9 @@ func (e *Executor) RunDecision(ctx context.Context, decision core.DecisionRecord
 	status := e.store.Status(decision.ID)
 	if record == nil || status == nil {
 		return core.StateExpired, nil
+	}
+	if len(decision.SecretBindings) > 0 && e.store.VaultLocked() {
+		return status.State, fmt.Errorf("vault is locked; unlock it to deliver secret inputs")
 	}
 
 	if decision.ExpiresAt <= nowMs() {
@@ -305,6 +347,7 @@ func (e *Executor) RunDecision(ctx context.Context, decision core.DecisionRecord
 		status.Updated = nowMs()
 		status.Error = errText
 		_ = e.store.SaveStatus(*status)
+		e.store.ClearTransientLive(record.ID)
 
 		index := 0
 		if status.CurrentStep != nil {
@@ -336,6 +379,7 @@ func (e *Executor) RunDecision(ctx context.Context, decision core.DecisionRecord
 		}
 
 		index := step.Index
+		secretBearing := step.SecretBearing()
 		status.CurrentStep = &index
 		status.NonoSession = sessionName(mode, record.ID, index)
 		setStep(status, core.StepResult{Index: index, State: core.StepRunning})
@@ -350,29 +394,84 @@ func (e *Executor) RunDecision(ctx context.Context, decision core.DecisionRecord
 			Mode:        mode,
 			NonoSession: status.NonoSession,
 			Payload: map[string]any{
-				"step":        index,
-				"name":        step.Name,
-				"argv":        argv,
-				"argv_sha256": core.Sha256(core.Canonical(argv)),
-				"cwd":         step.Cwd,
+				"step":           index,
+				"name":           step.Name,
+				"argv":           argv,
+				"argv_sha256":    core.Sha256(core.Canonical(argv)),
+				"cwd":            step.Cwd,
+				"secret_bearing": secretBearing,
 			},
 		})
+
+		// Decrypt password inputs immediately before delivery into locked
+		// memory buffers. The buffers are zeroed and unlocked as soon as the
+		// child has finished using its channel.
+		delivery, lockedBufs, err := e.prepareSecretDelivery(record, decision, step)
+		if err != nil {
+			exit := 127
+			ms := int64(0)
+			setStep(status, core.StepResult{Index: index, State: core.StepFailed, Exit: &exit, Ms: &ms})
+			status.Updated = nowMs()
+			_, _ = e.store.Journal(core.JournalEntry{
+				Type:    "execution.secret_unavailable",
+				Actor:   "executor",
+				Subject: record.ID,
+				Mode:    mode,
+				Payload: map[string]any{"step": index, "error": "secret input unavailable"},
+			})
+			finish(core.StateFailed, fmt.Sprintf("step %d could not receive its secret input: unavailable or vault locked", index+1))
+			return core.StateFailed, nil
+		}
 
 		cwd := step.Cwd
 		if cwd == "" {
 			cwd = record.Requester.Cwd
 		}
 		lastLive := ""
-		outcome := runStep(ctx, argv, cwd, step.Env, step.TimeoutS, func(live string) {
+		live := func(live string) {
 			if live == "" || live == lastLive {
 				return
 			}
 			lastLive = live
+			if secretBearing {
+				// Memory-only transient display for the human; never persisted.
+				e.store.SetTransientLive(record.ID, index, live)
+				return
+			}
 			setStep(status, core.StepResult{Index: index, State: core.StepRunning, Tail: live})
 			// Keep the step-start Updated: the page renders it as "started".
 			_ = e.store.SaveStatus(*status)
-		})
-		output := writeOutput(e.store, record.ID, index, outcome)
+		}
+		outcome := runStepWithDelivery(ctx, argv, cwd, step.Env, step.TimeoutS, live, delivery, secretBearing)
+		for _, b := range lockedBufs {
+			b.Destroy()
+		}
+		lockedBufs = nil
+		if secretBearing {
+			e.store.ClearTransientLive(record.ID)
+			if outcome.started {
+				for _, bind := range step.SecretBindings {
+					entryID := decision.SecretBindings[bind.Input]
+					_, _ = e.store.Journal(core.JournalEntry{
+						Type:    "secret.delivered",
+						Actor:   "executor",
+						Subject: entryID,
+						Mode:    mode,
+						Payload: map[string]any{
+							"request": record.ID,
+							"step":    index,
+							"channel": bind.ChannelText(),
+							"action":  "deliver",
+						},
+					})
+				}
+			}
+		}
+
+		output := ""
+		if !secretBearing {
+			output = writeOutput(e.store, record.ID, index, outcome)
+		}
 
 		expectedExit := 0
 		if step.Expect.Exit != nil {
@@ -380,7 +479,7 @@ func (e *Executor) RunDecision(ctx context.Context, decision core.DecisionRecord
 		}
 		want := ""
 		wantSet := step.Expect.StdoutContains != nil
-		if wantSet {
+		if !secretBearing && wantSet {
 			want = *step.Expect.StdoutContains
 		}
 		// Match the retained head or the true tail separately; never join them,
@@ -394,14 +493,12 @@ func (e *Executor) RunDecision(ctx context.Context, decision core.DecisionRecord
 		if ok {
 			stepState = core.StepOK
 		}
-		setStep(status, core.StepResult{
-			Index:  index,
-			State:  stepState,
-			Exit:   &exit,
-			Ms:     &ms,
-			Tail:   outcomeTail(outcome),
-			Output: output,
-		})
+		resultView := core.StepResult{Index: index, State: stepState, Exit: &exit, Ms: &ms}
+		if !secretBearing {
+			resultView.Tail = outcomeTail(outcome)
+			resultView.Output = output
+		}
+		setStep(status, resultView)
 		status.Updated = nowMs()
 		_ = e.store.SaveStatus(*status)
 
@@ -409,26 +506,32 @@ func (e *Executor) RunDecision(ctx context.Context, decision core.DecisionRecord
 		if ok {
 			eventType = "execution.step.ok"
 		}
+		payload := map[string]any{
+			"step":          index,
+			"exit":          outcome.exit,
+			"expected_exit": expectedExit,
+			"ms":            outcome.ms,
+			"timed_out":     outcome.timedOut,
+		}
+		if secretBearing {
+			// Exit status and timing only: no output, tail, length, or digest.
+			payload["secret_bearing"] = true
+		} else {
+			payload["output_ref"] = output
+			payload["stdout_sha256"] = core.Sha256(outcome.stdout)
+			payload["stderr_sha256"] = core.Sha256(outcome.stderr)
+			payload["stdout_bytes"] = outcome.stdoutBytes
+			payload["stderr_bytes"] = outcome.stderrBytes
+			payload["stdout_truncated"] = outcome.stdoutTruncated
+			payload["stderr_truncated"] = outcome.stderrTruncated
+		}
 		_, _ = e.store.Journal(core.JournalEntry{
 			Type:        eventType,
 			Actor:       "executor",
 			Subject:     record.ID,
 			Mode:        mode,
 			NonoSession: status.NonoSession,
-			Payload: map[string]any{
-				"step":             index,
-				"exit":             outcome.exit,
-				"expected_exit":    expectedExit,
-				"ms":               outcome.ms,
-				"timed_out":        outcome.timedOut,
-				"output_ref":       output,
-				"stdout_sha256":    core.Sha256(outcome.stdout),
-				"stderr_sha256":    core.Sha256(outcome.stderr),
-				"stdout_bytes":     outcome.stdoutBytes,
-				"stderr_bytes":     outcome.stderrBytes,
-				"stdout_truncated": outcome.stdoutTruncated,
-				"stderr_truncated": outcome.stderrTruncated,
-			},
+			Payload:     payload,
 		})
 
 		if !ok {

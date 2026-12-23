@@ -113,10 +113,15 @@ func (s *Server) rpc(line []byte) (reply any) {
 		return map[string]any{"ok": true}
 
 	case "cancel":
-		if !s.store.Cancel(msg.ID, msg.Token) {
+		ok, cancelErr := s.store.CancelWithError(msg.ID, msg.Token)
+		if !ok {
 			return rpcErr("not found, not yours, or already closed", core.ExitInvalid)
 		}
-		return map[string]any{"ok": true}
+		resp := map[string]any{"ok": true}
+		if cancelErr != nil {
+			resp["warning"] = "secret destruction incomplete: " + cancelErr.Error()
+		}
+		return resp
 	}
 
 	return rpcErr("unknown op "+msg.Op, core.ExitInvalid)
@@ -332,6 +337,11 @@ func statusReply(status *core.PublicStatus) map[string]any {
 	}
 	if status.Drift != "" {
 		out["drift"] = status.Drift
+	}
+	if len(status.Inputs) > 0 {
+		// Declared input metadata only: name/type/label/status. Values and
+		// secret entry ids never leave PublicStatus.
+		out["inputs"] = status.Inputs
 	}
 	return out
 }
