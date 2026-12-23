@@ -41,8 +41,9 @@ func TestSandboxedStdinSecretDelivery(t *testing.T) {
 		}},
 	}}
 	doc := execDoc([]string{"pw"}, steps, map[string]any{
-		"mode": "sandboxed",
-		"ttl":  "10m",
+		"mode":    "sandboxed",
+		"profile": "default",
+		"ttl":     "10m",
 	})
 	id, decision := approveWithInputs(t, store, doc, outDir, nil, map[string]string{"pw": meta.ID})
 
