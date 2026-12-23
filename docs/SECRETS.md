@@ -25,6 +25,21 @@ Remote humans can create, list metadata, and delete pending secrets after
 signing in, but still need the vault unlock secret. Agents have no secret
 operations: the RPC socket exposes no create/list/reserve/delete or reveal op.
 
+## Remote transport and TLS
+
+Gatehouse does not currently provide TLS. Traffic to gatehouse is plain HTTP,
+including the vault unlock secret and any secret value submitted on `/secrets`.
+Remote login authenticates the human but does not encrypt the connection.
+Built-in HTTPS/TLS is on the roadmap, but it is **not available now**.
+
+Until HTTPS is available, enter secrets and unlock the vault only on loopback
+(`http://localhost:<port>` or `http://127.0.0.1:<port>`) or over a transport
+you already trust to encrypt and authenticate the whole connection. A private
+mesh can provide transport encryption, but gatehouse itself does not add TLS.
+If you expose gatehouse remotely, use a correctly configured TLS path that
+preserves remote-peer handling; see the reverse-proxy warning in
+[REMOTE-LOGIN.md](REMOTE-LOGIN.md).
+
 ## Runbook schema
 
 Declare inputs under `inputs`:
